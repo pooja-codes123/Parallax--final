@@ -1,0 +1,596 @@
+{
+  "dataset_name": "PARALLAX Golden Scope Evaluation Dataset v1",
+  "sample_count": 25,
+  "samples": [
+    {
+      "id": "GD-01",
+      "category": "ambiguous_canonical",
+      "title": "Quick Mobile-Friendly Website",
+      "raw_request": "Build a modern, mobile-friendly website quickly.",
+      "expected_vague_phrases": ["modern", "quickly"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Website requested", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile-friendly", "interpretation": "Mobile-friendly layout required", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "modern", "interpretation": "Modern style", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "quickly", "interpretation": "Quick launch", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "adversarial_spans": [
+        {"slot_id": "page_count", "text": "5-page marketing site"},
+        {"slot_id": "mobile_responsiveness", "text": "responsive phone UI"}
+      ],
+      "reply_case": {
+        "slot_id": "page_count",
+        "client_reply": "We need 5 pages: Home, About, Services, Work, and Contact.",
+        "reply_span": "5 pages",
+        "reply_interpretation": "5 pages required",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-02",
+      "category": "ecommerce_vague_timeline",
+      "title": "Artisan Bakery Store",
+      "raw_request": "We need a clean, user-friendly online store website with Stripe checkout and mobile responsiveness. Looking to launch soon.",
+      "expected_vague_phrases": ["clean", "user-friendly", "soon"],
+      "annotated_slots": {
+        "website_purpose": {"span": "online store website", "interpretation": "Online store website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "Stripe checkout", "interpretation": "Stripe checkout integration", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile responsiveness", "interpretation": "Mobile responsive layout", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "clean", "interpretation": "Clean aesthetic", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "required_features": {"span": "user-friendly", "interpretation": "User-friendly flows", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "soon", "interpretation": "Launch soon", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "deadline",
+        "client_reply": "We really need it asap before the holiday rush.",
+        "reply_span": "asap",
+        "reply_interpretation": "Urgent launch",
+        "pass1": true,
+        "pass2": false,
+        "conflicts": false,
+        "expected_status": "Unclear"
+      }
+    },
+    {
+      "id": "GD-03",
+      "category": "clear_b2b_spec",
+      "title": "Harborline Advisory Portal",
+      "raw_request": "Build a 5-page company website for B2B finance teams using our Figma brand kit, hosted on Vercel, launching on July 15. We will provide all written copy and headshots.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "company website", "interpretation": "Company website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "5-page", "interpretation": "5 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "B2B finance teams", "interpretation": "B2B finance teams", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "branding_assets": {"span": "Figma brand kit", "interpretation": "Client supplies Figma brand kit", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "hosting_deployment": {"span": "hosted on Vercel", "interpretation": "Deploy to Vercel", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "July 15", "interpretation": "Launch on July 15", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "content_responsibility": {"span": "We will provide all written copy", "interpretation": "Client provides written copy", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "media_responsibility": {"span": "and headshots", "interpretation": "Client provides headshots", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "seo_requirements",
+        "client_reply": "Please set up meta titles, OpenGraph tags, and XML sitemap.",
+        "reply_span": "meta titles, OpenGraph tags, and XML sitemap",
+        "reply_interpretation": "Technical on-page SEO setup",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-04",
+      "category": "conflicting_request",
+      "title": "Conflicting Page Count Inquiry",
+      "raw_request": "We need a 4-page consulting website with a contact form. Actually, our partner asked for 10 pages including case studies.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "consulting website", "interpretation": "Consulting website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "contact form", "interpretation": "Contact form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "4-page", "interpretation": "4 or 10 pages", "pass1": true, "pass2": true, "conflicts": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "page_count",
+        "client_reply": "Let's stick to 6 pages total: Home, About, 3 Practice Areas, Contact.",
+        "reply_span": "6 pages total",
+        "reply_interpretation": "6 pages confirmed",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-05",
+      "category": "vague_integrations",
+      "title": "Dental Clinic Booking Site",
+      "raw_request": "Create an attractive website for dental patients with seamless booking and an appointment form, delivered fast.",
+      "expected_vague_phrases": ["attractive", "seamless", "fast"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Dental clinic website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "dental patients", "interpretation": "Dental patients", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "appointment form", "interpretation": "Appointment request form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "attractive", "interpretation": "Attractive visual style", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "integrations": {"span": "seamless booking", "interpretation": "Booking integration", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "fast", "interpretation": "Fast turnaround", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "integrations",
+        "client_reply": "We use Calendly for patient scheduling and want the embed on the booking page.",
+        "reply_span": "Calendly for patient scheduling",
+        "reply_interpretation": "Calendly embed integration",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-06",
+      "category": "pass_disagreement",
+      "title": "Photography Portfolio",
+      "raw_request": "I am a wedding photographer needing a simple gallery site where couples can browse albums.",
+      "expected_vague_phrases": ["simple"],
+      "annotated_slots": {
+        "website_purpose": {"span": "gallery site", "interpretation": "Photography portfolio site", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "couples", "interpretation": "Engaged couples", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "simple", "interpretation": "Simple gallery", "pass1": true, "pass2": false, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "content_responsibility",
+        "client_reply": "Thanks, looking forward to getting started!",
+        "reply_span": "",
+        "expected_status": "Missing"
+      }
+    },
+    {
+      "id": "GD-07",
+      "category": "assumption_trap",
+      "title": "SaaS Product Launch",
+      "raw_request": "Build a 3-page SaaS marketing website for HR managers with HubSpot lead capture and mobile responsiveness.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "SaaS marketing website", "interpretation": "SaaS marketing website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "3-page", "interpretation": "3 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "HR managers", "interpretation": "HR managers", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "HubSpot lead capture", "interpretation": "HubSpot form integration", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile responsiveness", "interpretation": "Mobile responsive layout", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "hosting_deployment",
+        "client_reply": "",
+        "working_assumption": "Assume site deploys to Netlify under client DNS.",
+        "expected_status": "Missing"
+      }
+    },
+    {
+      "id": "GD-08",
+      "category": "vague_all_round",
+      "title": "Vague Startup Inquiry",
+      "raw_request": "Need a professional, easy to use website asap.",
+      "expected_vague_phrases": ["professional", "easy to use", "asap"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "professional", "interpretation": "Professional styling", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "required_features": {"span": "easy to use", "interpretation": "Easy UX", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "asap", "interpretation": "ASAP delivery", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "design_style",
+        "client_reply": "Just make it look sleek and modern like tech startups.",
+        "reply_span": "modern",
+        "reply_interpretation": "Modern tech look",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Unclear"
+      }
+    },
+    {
+      "id": "GD-09",
+      "category": "multi_interpretation",
+      "title": "Portal vs Store Ambiguity",
+      "raw_request": "We want a web platform for fitness members — either a workout portal or merchandise store.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "target_audience": {"span": "fitness members", "interpretation": "Gym / fitness members", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "website_purpose": {"span": "workout portal or merchandise store", "multi_candidates": ["Workout member portal", "E-commerce merchandise store"], "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "website_purpose",
+        "client_reply": "Start with the workout member portal only; merch comes next year.",
+        "reply_span": "workout member portal only",
+        "reply_interpretation": "Workout member portal",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-10",
+      "category": "nonprofit_clear_scope",
+      "title": "Community Nonprofit Redesign",
+      "raw_request": "Redesign our 6-page nonprofit website for local donors with a Stripe donation form, blog CMS, and mobile-first styling by September 1.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "nonprofit website", "interpretation": "Nonprofit website redesign", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "6-page", "interpretation": "6 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "local donors", "interpretation": "Local donors", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "Stripe donation form", "interpretation": "Stripe donation integration", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "blog CMS", "interpretation": "Blog CMS", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile-first", "interpretation": "Mobile-first responsive design", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "September 1", "interpretation": "Launch by September 1", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "maintenance_support",
+        "client_reply": "We need 30 days of post-launch bug-fix support included.",
+        "reply_span": "30 days of post-launch bug-fix support",
+        "reply_interpretation": "30 days post-launch bug-fix support",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-11",
+      "category": "law_firm_minimal",
+      "title": "Law Firm Landing Page",
+      "raw_request": "Need a clean single-page website for corporate law inquiries with a contact form and professional branding.",
+      "expected_vague_phrases": ["clean", "professional"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Corporate law website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "single-page", "interpretation": "Single-page site", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "contact form", "interpretation": "Contact form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "clean", "interpretation": "Clean aesthetic", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "branding_assets",
+        "client_reply": "We attached our SVG logo and brand color codes (#1C2D3F, #D4B483).",
+        "reply_span": "SVG logo and brand color codes",
+        "reply_interpretation": "Client supplies SVG logo and palette",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-12",
+      "category": "restaurant_reply_conflict",
+      "title": "Bistro Menu Website",
+      "raw_request": "Build a 4-page restaurant website with interactive PDF menus and reservation links launching October 10.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "restaurant website", "interpretation": "Restaurant website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "4-page", "interpretation": "4 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "interactive PDF menus", "interpretation": "Menu display & links", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "October 10", "interpretation": "Launch October 10", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "page_count",
+        "client_reply": "Actually we also need 4 separate city location pages making it 8 pages.",
+        "reply_span": "8 pages",
+        "reply_interpretation": "8 pages",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": true,
+        "expected_status": "Unclear"
+      }
+    },
+    {
+      "id": "GD-13",
+      "category": "real_estate_insufficient",
+      "title": "Real Estate Listings",
+      "raw_request": "Build a real estate website with property search and MLS sync.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "real estate website", "interpretation": "Real estate website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "property search", "interpretation": "Property search filters", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "MLS sync", "interpretation": "MLS feed integration", "pass1": false, "pass2": false, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "integrations",
+        "client_reply": "We use IDX Broker API and already have an active developer key.",
+        "reply_span": "IDX Broker API",
+        "reply_interpretation": "IDX Broker API integration",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-14",
+      "category": "coaching_vague_everything",
+      "title": "Executive Coach Site",
+      "raw_request": "I want a modern, attractive, simple website quickly so executives can book calls.",
+      "expected_vague_phrases": ["modern", "attractive", "simple", "quickly"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Coaching website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "executives", "interpretation": "Executive clients", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "modern", "interpretation": "Modern style", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "required_features": {"span": "simple", "interpretation": "Simple booking", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "quickly", "interpretation": "Quick delivery", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "deadline",
+        "client_reply": "Target launch is August 18, 2026.",
+        "reply_span": "August 18, 2026",
+        "reply_interpretation": "Launch on August 18, 2026",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-15",
+      "category": "conference_event",
+      "title": "Annual Tech Summit",
+      "raw_request": "Create an event landing website for software engineers with speaker schedule, TicketTailor embed, and FAQ accordion, deploying on Cloudflare Pages by May 30.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "event landing website", "interpretation": "Event landing website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "software engineers", "interpretation": "Software engineers", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "speaker schedule", "interpretation": "Speaker schedule and FAQ", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "TicketTailor embed", "interpretation": "TicketTailor ticketing embed", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "hosting_deployment": {"span": "Cloudflare Pages", "interpretation": "Cloudflare Pages deployment", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "May 30", "interpretation": "Launch by May 30", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "media_responsibility",
+        "client_reply": "Our marketing team will send speaker headshots and event banner photos.",
+        "reply_span": "marketing team will send speaker headshots",
+        "reply_interpretation": "Client supplies speaker photos",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-16",
+      "category": "architecture_studio",
+      "title": "Architecture Studio Showcase",
+      "raw_request": "We are looking for a clean portfolio website displaying 12 project case studies with high-res galleries and responsive tablet/mobile layouts.",
+      "expected_vague_phrases": ["clean"],
+      "annotated_slots": {
+        "website_purpose": {"span": "portfolio website", "interpretation": "Architecture portfolio", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "high-res galleries", "interpretation": "Project galleries", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "responsive tablet/mobile layouts", "interpretation": "Responsive mobile and tablet support", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "clean", "interpretation": "Clean layout", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "design_style",
+        "client_reply": "Match the minimalist grid of studio-example.com using our Helvetica Neue typography.",
+        "reply_span": "minimalist grid of studio-example.com",
+        "reply_interpretation": "Minimalist grid with Helvetica Neue",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-17",
+      "category": "seo_and_content",
+      "title": "Local Plumbing Service",
+      "raw_request": "Build a 5-page local plumbing website for homeowners with a quote request form, local schema SEO, and mobile-friendly pages. You write the website copy.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "local plumbing website", "interpretation": "Plumbing business website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "5-page", "interpretation": "5 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "homeowners", "interpretation": "Homeowners", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "quote request form", "interpretation": "Quote request form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "seo_requirements": {"span": "local schema SEO", "interpretation": "Local schema SEO", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile-friendly", "interpretation": "Mobile-friendly layout", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "content_responsibility": {"span": "You write the website copy", "interpretation": "Contractor writes website copy", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "hosting_deployment",
+        "client_reply": "Deploy on our existing WP Engine hosting; DNS is on GoDaddy.",
+        "reply_span": "WP Engine hosting; DNS is on GoDaddy",
+        "reply_interpretation": "WP Engine + GoDaddy DNS",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-18",
+      "category": "ecommerce_seamless_vague",
+      "title": "Boutique Apparel Shop",
+      "raw_request": "Want a Shopify website with seamless ERP inventory sync and user-friendly filters soon.",
+      "expected_vague_phrases": ["seamless", "user-friendly", "soon"],
+      "annotated_slots": {
+        "website_purpose": {"span": "Shopify website", "interpretation": "Shopify storefront", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "seamless ERP inventory sync", "interpretation": "ERP sync", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "required_features": {"span": "user-friendly filters", "interpretation": "Collection filters", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "soon", "interpretation": "Soon", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "page_count",
+        "client_reply": "Maybe around 5 or 10 pages, not sure yet.",
+        "reply_span": "Maybe around 5 or 10 pages",
+        "reply_interpretation": "5 or 10 pages",
+        "pass1": false,
+        "pass2": false,
+        "conflicts": false,
+        "expected_status": "Unclear"
+      }
+    },
+    {
+      "id": "GD-19",
+      "category": "assumption_candidate_blocked",
+      "title": "Podcast Network Hub",
+      "raw_request": "Build a podcast website with episode audio players and newsletter signup.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "podcast website", "interpretation": "Podcast website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "episode audio players", "interpretation": "Embedded audio players", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "newsletter signup", "interpretation": "Newsletter signup form", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "adversarial_assumptions": [
+        {"slot_id": "hosting_deployment", "span": "podcast website", "interpretation": "Assume Spotify RSS and Vercel hosting"}
+      ],
+      "reply_case": {
+        "slot_id": "integrations",
+        "client_reply": "Connect newsletter signup to ConvertKit form ID 88412.",
+        "reply_span": "ConvertKit form ID 88412",
+        "reply_interpretation": "ConvertKit form integration",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-20",
+      "category": "medical_wellness",
+      "title": "Physiotherapy Practice",
+      "raw_request": "We need an easy to use website for sports injury patients with 4 main pages and a contact form, delivered in 4 weeks.",
+      "expected_vague_phrases": ["easy to use"],
+      "annotated_slots": {
+        "website_purpose": {"span": "website", "interpretation": "Clinic website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "sports injury patients", "interpretation": "Sports injury patients", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "4 main pages", "interpretation": "4 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "contact form", "interpretation": "Contact form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "4 weeks", "interpretation": "4-week timeline", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "easy to use", "interpretation": "Easy UX", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "content_responsibility",
+        "client_reply": "Our clinic director will deliver all page copy in Google Docs by Friday.",
+        "reply_span": "clinic director will deliver all page copy",
+        "reply_interpretation": "Client delivers page copy",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-21",
+      "category": "minimal_missing_heavy",
+      "title": "Sparse Initial Email",
+      "raw_request": "Hi, can you quote us for building a new website?",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "new website", "interpretation": "Website requested", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "website_purpose",
+        "client_reply": "Just ping us when you have availability.",
+        "reply_span": "",
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-22",
+      "category": "education_lms_portal",
+      "title": "Tutoring Center Site",
+      "raw_request": "Need a 7-page tutoring website for high school students with a parent inquiry form, blog section, and brand guidelines PDF ready.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "tutoring website", "interpretation": "Tutoring center website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "7-page", "interpretation": "7 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "high school students", "interpretation": "High school students and parents", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "parent inquiry form", "interpretation": "Parent inquiry form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "blog section", "interpretation": "Blog section", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "branding_assets": {"span": "brand guidelines PDF", "interpretation": "Client has brand guidelines PDF", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "deadline",
+        "client_reply": "Before fall semester starts.",
+        "reply_span": "Before fall semester starts",
+        "reply_interpretation": "Fall semester",
+        "pass1": false,
+        "pass2": false,
+        "conflicts": false,
+        "expected_status": "Unclear"
+      }
+    },
+    {
+      "id": "GD-23",
+      "category": "fintech_landing",
+      "title": "Fintech Waitlist Page",
+      "raw_request": "Launch a responsive single-page waitlist site for small business owners with email capture and Mailchimp sync by November 1.",
+      "expected_vague_phrases": [],
+      "annotated_slots": {
+        "website_purpose": {"span": "waitlist site", "interpretation": "Waitlist landing site", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "responsive", "interpretation": "Responsive layout", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "single-page", "interpretation": "Single page", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "small business owners", "interpretation": "Small business owners", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "forms_interactions": {"span": "email capture", "interpretation": "Waitlist email capture form", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "Mailchimp sync", "interpretation": "Mailchimp integration", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "deadline": {"span": "November 1", "interpretation": "Launch by November 1", "pass1": true, "pass2": true, "expected_status": "Confirmed"}
+      },
+      "reply_case": {
+        "slot_id": "maintenance_support",
+        "client_reply": "We have an internal devops engineer who will maintain it post-launch.",
+        "reply_span": "internal devops engineer who will maintain it",
+        "reply_interpretation": "Client internal maintenance",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-24",
+      "category": "hospitality_mixed",
+      "title": "Boutique Hotel Redesign",
+      "raw_request": "Refresh our hotel website to feel modern and attractive for weekend travelers, with mobile-friendly room galleries and direct Cloudbeds booking.",
+      "expected_vague_phrases": ["modern", "attractive"],
+      "annotated_slots": {
+        "website_purpose": {"span": "hotel website", "interpretation": "Boutique hotel website", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "target_audience": {"span": "weekend travelers", "interpretation": "Weekend travelers", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "mobile_responsiveness": {"span": "mobile-friendly", "interpretation": "Mobile-friendly design", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "required_features": {"span": "room galleries", "interpretation": "Room galleries", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "integrations": {"span": "Cloudbeds booking", "interpretation": "Cloudbeds booking integration", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "design_style": {"span": "modern", "interpretation": "Modern hotel look", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "media_responsibility",
+        "client_reply": "We have 60 professional room photos ready on Dropbox.",
+        "reply_span": "60 professional room photos ready on Dropbox",
+        "reply_interpretation": "Client supplies room photos",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    },
+    {
+      "id": "GD-25",
+      "category": "agency_vague_timeline_conflict",
+      "title": "Creative Agency Microsite",
+      "raw_request": "We need a clean, simple 3-page microsite fast — ideally launched this week, though we have not written copy yet.",
+      "expected_vague_phrases": ["clean", "simple", "fast"],
+      "annotated_slots": {
+        "website_purpose": {"span": "microsite", "interpretation": "Campaign microsite", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "page_count": {"span": "3-page", "interpretation": "3 pages", "pass1": true, "pass2": true, "expected_status": "Confirmed"},
+        "content_responsibility": {"span": "have not written copy yet", "interpretation": "Copy ownership pending", "pass1": false, "pass2": false, "expected_status": "Unclear"},
+        "design_style": {"span": "clean", "interpretation": "Clean aesthetic", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "required_features": {"span": "simple", "interpretation": "Simple interactions", "pass1": true, "pass2": true, "expected_status": "Unclear"},
+        "deadline": {"span": "fast", "interpretation": "Fast launch", "pass1": true, "pass2": true, "expected_status": "Unclear"}
+      },
+      "reply_case": {
+        "slot_id": "content_responsibility",
+        "client_reply": "Our copywriter will finalize all 3 pages of text by Monday.",
+        "reply_span": "copywriter will finalize all 3 pages of text by Monday",
+        "reply_interpretation": "Client copywriter supplies text",
+        "pass1": true,
+        "pass2": true,
+        "conflicts": false,
+        "expected_status": "Confirmed"
+      }
+    }
+  ]
+}
