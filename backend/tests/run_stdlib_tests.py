@@ -1260,5 +1260,432 @@ class TestExportableBriefAndPerformanceImprovement3(unittest.TestCase):
         self.assertLess(cached_ms, 50.0)
 
 
+class _MultiTurnMockAIProvider(_ConfirmedMockAIProvider):
+    """Supports both Turn 1 and Turn 2 partial-to-complete clarification turns cleanly."""
+
+    def evaluate_reply(self, original_request, client_reply, slot, existing_spans):
+        lower = client_reply.lower()
+        if slot.slot_id == "content_responsibility" and "by may 25" in lower:
+            idx = lower.index("by may 25")
+            phrase = client_reply[idx : idx + len("by May 25")]
+            sp = EvidenceSpan(
+                "rep-cr-date",
+                phrase,
+                idx,
+                idx + len(phrase),
+                "content_responsibility",
+                SourceType.CLIENT_REPLY,
+            )
+            return AIReplyEvaluationOutput(
+                provider_name=self.name,
+                slot_id="content_responsibility",
+                spans=[sp],
+                candidates=[
+                    CandidateInterpretation(
+                        "rc-cr-date",
+                        "content_responsibility",
+                        "Copy ready by May 25",
+                        True,
+                        True,
+                        ["rep-cr-date"],
+                    )
+                ],
+            )
+        if slot.slot_id == "required_features" and "hallucinated" in lower:
+            sp = EvidenceSpan(
+                "rep-fake",
+                "User accounts and SSO guaranteed",
+                0,
+                32,
+                "required_features",
+                SourceType.CLIENT_REPLY,
+            )
+            return AIReplyEvaluationOutput(
+                provider_name=self.name,
+                slot_id="required_features",
+                spans=[sp],
+                candidates=[
+                    CandidateInterpretation(
+                        "rc-fake",
+                        "required_features",
+                        "User accounts and SSO guaranteed",
+                        True,
+                        True,
+                        ["rep-fake"],
+                    )
+                ],
+            )
+        return super().evaluate_reply(original_request, client_reply, slot, existing_spans)
+
+
+class TestAdvancedClarificationIntelligence(unittest.TestCase):
+    def setUp(self):
+        self.fallback_service = AnalysisService(settings=Settings(gemini_api_key=""))
+        self.ai_service = AnalysisService(
+            settings=Settings(gemini_api_key="dummy"),
+            ai_provider=_MultiTurnMockAIProvider(),
+        )
+
+    def test_vague_reply_triggers_measurable_follow_up_and_never_confirms(self):
+        session = self.fallback_service.analyze_request("Build a modern, mobile-friendly website quickly.")
+        q_dead = next(c for c in session.clarifications if c.slot_id == "deadline")
+        updated, _, _ = self.fallback_service.resolve_reply(
+            session=session,
+            slot_id="deadline",
+            client_reply="Maybe sometime next month or asap.",
+            question_id=q_dead.question_id,
+            clarification_question=q_dead.question,
+            evaluation_mode="interactive",
+        )
+        ev = updated.latest_reply_evaluation
+        self.assertEqual(ev["evaluation_outcome"], "unclear")
+        self.assertIn("vague", ev["detected_issues"])
+        self.assertFalse(ev["scope_updated"])
+        self.assertTrue(ev["follow_up_question"])
+        self.assertNotEqual(ev["follow_up_question"].strip().lower(), q_dead.question.strip().lower())
+        self.assertTrue(ev["next_action"])
+        updated_q = next(c for c in updated.clarifications if c.slot_id == "deadline")
+        self.assertEqual(updated_q.question, ev["follow_up_question"])
+        self.assertGreaterEqual(len(updated_q.asked_questions), 2)
+
+    def test_partial_reply_and_multiturn_cumulative_resolution_avoids_repeating_question(self):
+        session = self.ai_service.analyze_request("Build a modern, mobile-friendly website quickly.")
+        q_cr = next(c for c in session.clarifications if c.slot_id == "content_responsibility")
+
+        # Turn 1: Partial answer (only who handles copy, missing when it will be ready)
+        turn1, _, _ = self.ai_service.resolve_reply(
+            session=session,
+            slot_id="content_responsibility",
+            client_reply="Our internal team will write the copy.",
+            question_id=q_cr.question_id,
+            clarification_question=q_cr.question,
+            evaluation_mode="interactive",
+        )
+        ev1 = turn1.latest_reply_evaluation
+        self.assertEqual(ev1["evaluation_outcome"], "partially_answered")
+        self.assertIn("incomplete", ev1["detected_issues"])
+        self.assertFalse(ev1["scope_updated"])
+        follow_up = ev1["follow_up_question"]
+        self.assertIsNotNone(follow_up)
+        self.assertIn("when", follow_up.lower())
+        self.assertNotIn("who will provide", follow_up.lower())
+        self.assertNotEqual(follow_up.strip().lower(), q_cr.question.strip().lower())
+
+        # Turn 2: Client answers ONLY the remaining missing timing part without restating owner
+        q_cr_t2 = next(c for c in turn1.clarifications if c.slot_id == "content_responsibility")
+        turn2, _, _ = self.ai_service.resolve_reply(
+            session=turn1,
+            slot_id="content_responsibility",
+            client_reply="Written copy will be ready by May 25.",
+            question_id=q_cr_t2.question_id,
+            clarification_question=q_cr_t2.question,
+            evaluation_mode="interactive",
+        )
+        ev2 = turn2.latest_reply_evaluation
+        self.assertEqual(ev2["evaluation_outcome"], "answered")
+        self.assertEqual(ev2["detected_issues"], [])
+        self.assertTrue(ev2["scope_updated"])
+        self.assertEqual(ev2["clarification_status_label"], "Answered")
+        slot = next(s for s in turn2.slots if s.slot_id == "content_responsibility")
+        self.assertEqual(slot.status, RequirementStatus.CONFIRMED)
+        brief = generate_project_brief(turn2)
+        self.assertIn("content_responsibility", {s.slot_id for s in brief.confirmed_requirements})
+
+    def test_conflicting_reply_generates_conflict_resolution_follow_up_and_blocks_scope(self):
+        session = self.ai_service.analyze_request("Build a 5 pages website.")
+        q_pg = next((c for c in session.clarifications if c.slot_id == "page_count"), None)
+        updated, _, _ = self.ai_service.resolve_reply(
+            session=session,
+            slot_id="page_count",
+            client_reply="Actually make it 12 pages instead.",
+            question_id=q_pg.question_id if q_pg else None,
+            clarification_question=q_pg.question if q_pg else None,
+            evaluation_mode="interactive",
+        )
+        ev = updated.latest_reply_evaluation
+        self.assertEqual(ev["evaluation_outcome"], "unclear")
+        self.assertIn("contradictory", ev["detected_issues"])
+        self.assertFalse(ev["scope_updated"])
+        self.assertIn("conflict", ev["follow_up_question"].lower())
+        self.assertIn("conflict", ev["next_action"].lower())
+
+    def test_repeated_question_avoidance_across_successive_offtopic_turns(self):
+        s = self.fallback_service.analyze_request("Build a modern, mobile-friendly website quickly.")
+        asked_sequence = []
+        for off_topic in ("Thanks, sounds good!", "How is everyone doing today?", "Sunny weather in the city!"):
+            q = next(c for c in s.clarifications if c.slot_id == "deadline")
+            asked_sequence.append(q.question.strip().lower())
+            s, _, _ = self.fallback_service.resolve_reply(
+                session=s,
+                slot_id="deadline",
+                client_reply=off_topic,
+                question_id=q.question_id,
+                clarification_question=q.question,
+                evaluation_mode="interactive",
+            )
+            ev = s.latest_reply_evaluation
+            self.assertEqual(ev["evaluation_outcome"], "unanswered")
+            self.assertIn("irrelevant", ev["detected_issues"])
+            next_q = ev["follow_up_question"].strip().lower()
+            self.assertNotIn(next_q, asked_sequence)
+        final_q = next(c for c in s.clarifications if c.slot_id == "deadline")
+        self.assertGreaterEqual(len(final_q.asked_questions), 4)
+        self.assertEqual(len(final_q.asked_questions), len(set(q.strip().lower() for q in final_q.asked_questions)))
+
+    def test_unsupported_evidence_rejected_even_in_clarification_flow(self):
+        session = self.ai_service.analyze_request("Build a modern, mobile-friendly website quickly.")
+        q_feat = next(c for c in session.clarifications if c.slot_id == "required_features")
+        updated, reply_verified, reply_rejected = self.ai_service.resolve_reply(
+            session=session,
+            slot_id="required_features",
+            client_reply="Still checking with team about hallucinated features.",
+            question_id=q_feat.question_id,
+            clarification_question=q_feat.question,
+            evaluation_mode="interactive",
+        )
+        self.assertEqual(reply_verified, [])
+        self.assertEqual(len(reply_rejected), 1)
+        slot = next(s for s in updated.slots if s.slot_id == "required_features")
+        self.assertNotEqual(slot.status, RequirementStatus.CONFIRMED)
+        self.assertFalse(updated.latest_reply_evaluation["scope_updated"])
+
+    def test_gemini_failure_falls_back_conservatively_with_adaptive_follow_up(self):
+        svc = AnalysisService(
+            settings=Settings(gemini_api_key="dummy"),
+            ai_provider=_FailingAIProvider(AITimeoutError("Simulated timeout")),
+        )
+        session = self.fallback_service.analyze_request("Build a modern, mobile-friendly website quickly.")
+        q_page = next(c for c in session.clarifications if c.slot_id == "page_count")
+        updated, _, _ = svc.resolve_reply(
+            session=session,
+            slot_id="page_count",
+            client_reply="We need 5 pages: Home, About, Services, Work, Contact.",
+            question_id=q_page.question_id,
+            clarification_question=q_page.question,
+            evaluation_mode="interactive",
+        )
+        self.assertTrue(updated.ai_fallback_mode)
+        self.assertIn("Fallback mode active", updated.ai_status_message)
+        slot = next(s for s in updated.slots if s.slot_id == "page_count")
+        self.assertNotEqual(slot.status, RequirementStatus.CONFIRMED)
+        ev = updated.latest_reply_evaluation
+        self.assertFalse(ev["scope_updated"])
+        self.assertTrue(ev["follow_up_question"])
+        self.assertTrue(ev["next_action"])
+
+    def test_gemini_follow_up_parsed_and_multiturn_http_roundtrip(self):
+        from app.stdlib_server import ParallaxHTTPHandler
+
+        # 1. Verify GeminiProvider.evaluate_clarification_reply parses optional follow_up_question
+        provider = GeminiProvider(Settings(gemini_api_key="test-key"))
+        reply_text = "Maybe launch in Q3 depending on budget."
+
+        def fake_call(_sys, user_prompt):
+            data = json.loads(user_prompt)
+            self.assertIn("clarification_question", data)
+            return {
+                "conflicts_with_original": False,
+                "contradiction_reason": None,
+                "addresses_question": True,
+                "is_complete": False,
+                "addressed_aspects": ["Target quarter Q3 mentioned"],
+                "missing_aspects": ["Confirm fixed launch calendar date"],
+                "follow_up_question": "What exact calendar date in Q3 should we set as the target launch date?",
+                "spans": [],
+                "candidates": [],
+            }
+
+        slot_def = slots_by_id(load_decision_slots())["deadline"]
+        with patch.object(provider, "_call_gemini_json", side_effect=fake_call):
+            out = provider.evaluate_clarification_reply(
+                original_request="Need website.",
+                clarification_question=slot_def.clarification_question,
+                client_reply=reply_text,
+                slot=slot_def,
+                existing_spans=[],
+            )
+            self.assertEqual(
+                out.ai_follow_up_question,
+                "What exact calendar date in Q3 should we set as the target launch date?",
+            )
+
+        # 2. Verify live HTTP server multi-turn partial -> adaptive follow-up contract
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ParallaxHTTPHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def http_call(path: str, payload: dict):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+
+        try:
+            st_a, analyzed = http_call(
+                "/api/v1/analyze",
+                {"raw_request": "Build a modern, mobile-friendly website quickly.", "title": "MultiTurn HTTP"},
+            )
+            self.assertEqual(st_a, 200)
+            target_q = next(
+                q for q in analyzed["analysis"]["clarifications"] if q["requirementId"] == "content_responsibility"
+            )
+            st_r1, res1 = http_call(
+                "/api/v1/resolve",
+                {
+                    "session": analyzed["session"],
+                    "slot_id": "content_responsibility",
+                    "question_id": target_q["id"],
+                    "clarification_question": target_q["question"],
+                    "evaluation_mode": "interactive",
+                    "client_reply": "Our internal team will write the copy.",
+                },
+            )
+            self.assertEqual(st_r1, 200)
+            self.assertEqual(res1["reply_evaluation"]["evaluation_outcome"], "partially_answered")
+            next_q = res1["reply_evaluation"]["follow_up_question"]
+            self.assertIn("when", next_q.lower())
+            updated_fe_q = next(
+                q for q in res1["analysis"]["clarifications"] if q["requirementId"] == "content_responsibility"
+            )
+            self.assertEqual(updated_fe_q["question"], next_q)
+            self.assertGreaterEqual(len(updated_fe_q["askedQuestions"]), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_dotenv_loading_and_gemini_multiturn_cumulative_confirmation(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from app import config as config_mod
+
+        # 1. Verify _load_dotenv_if_present loads missing vars without overwriting os.environ
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            (tmp_path / "backend" / "app").mkdir(parents=True)
+            fake_cfg_file = tmp_path / "backend" / "app" / "config.py"
+            fake_cfg_file.write_text("# stub", encoding="utf-8")
+            (tmp_path / ".env").write_text(
+                'GEMINI_API_KEY="from-dotenv-key"\nGEMINI_MODEL=gemini-4-hydrogen\n',
+                encoding="utf-8",
+            )
+            orig_file = config_mod.__file__
+            try:
+                config_mod.__file__ = str(fake_cfg_file)
+                with patch.dict(os.environ, {"GEMINI_MODEL": "override-model"}, clear=False):
+                    os.environ.pop("GEMINI_API_KEY", None)
+                    settings = config_mod.get_settings()
+                    self.assertEqual(settings.gemini_api_key, "from-dotenv-key")
+                    self.assertEqual(settings.gemini_model, "override-model")
+                    os.environ.pop("GEMINI_API_KEY", None)
+            finally:
+                config_mod.__file__ = orig_file
+
+        # 2. Verify GeminiProvider forwards asked_questions and cumulative multi-turn resolves cleanly
+        provider = GeminiProvider(Settings(gemini_api_key="test-key"))
+        service = AnalysisService(settings=Settings(gemini_api_key="test-key"), ai_provider=provider)
+        turn = {"n": 0}
+        seen_asked = []
+
+        def fake_gemini(_sys, user_prompt):
+            payload = json.loads(user_prompt)
+            if "candidates" in payload:
+                return {
+                    "judgments": [
+                        {"candidate_id": c["candidate_id"], "slot_id": c["slot_id"], "entailed": True}
+                        for c in payload["candidates"]
+                    ]
+                }
+            if "client_reply" in payload:
+                seen_asked.append(list(payload.get("asked_questions") or []))
+                reply = payload["client_reply"]
+                turn["n"] += 1
+                if turn["n"] == 1:
+                    return {
+                        "conflicts_with_original": False,
+                        "contradiction_reason": None,
+                        "addresses_question": True,
+                        "is_complete": False,
+                        "addressed_aspects": ["Content ownership identified"],
+                        "missing_aspects": ["When the written copy will be ready"],
+                        "follow_up_question": "Thanks—when will your team have the written copy ready?",
+                        "spans": [
+                            {
+                                "span_id": "sp-1",
+                                "text": reply,
+                                "start_offset": 0,
+                                "end_offset": len(reply),
+                            }
+                        ],
+                        "candidates": [
+                            {
+                                "candidate_id": "c1",
+                                "interpretation": "Client internal team will write all copy",
+                                "entailed": True,
+                                "supporting_span_ids": ["sp-1"],
+                                "is_assumption": False,
+                            }
+                        ],
+                    }
+                # Even if Turn 2 AI conservatively flags who-will-write as still missing from isolated reply,
+                # cumulative check confirms Turn 1 + Turn 2 together answer both aspects!
+                return {
+                    "conflicts_with_original": False,
+                    "contradiction_reason": None,
+                    "addresses_question": True,
+                    "is_complete": False,
+                    "addressed_aspects": ["Content readiness / handoff timing stated"],
+                    "missing_aspects": ["Who will write or supply the copy"],
+                    "follow_up_question": None,
+                    "spans": [
+                        {
+                            "span_id": "sp-2",
+                            "text": reply,
+                            "start_offset": 0,
+                            "end_offset": len(reply),
+                        }
+                    ],
+                    "candidates": [
+                        {
+                            "candidate_id": "c2",
+                            "interpretation": "Written copy will be ready by May 10",
+                            "entailed": True,
+                            "supporting_span_ids": ["sp-2"],
+                            "is_assumption": False,
+                        }
+                    ],
+                }
+            return {"slots": []}
+
+        with patch.object(provider, "_call_gemini_json", side_effect=fake_gemini):
+            sess = service.analyze_request("Need a website.")
+            s1, _, _ = service.resolve_reply(
+                sess,
+                "content_responsibility",
+                "Our internal team will write the copy.",
+                evaluation_mode="interactive",
+            )
+            self.assertEqual(s1.latest_reply_evaluation["evaluation_outcome"], "partially_answered")
+            slot1 = next(s for s in s1.slots if s.slot_id == "content_responsibility")
+            self.assertEqual(slot1.status, RequirementStatus.UNCLEAR)
+
+            s2, _, _ = service.resolve_reply(
+                s1,
+                "content_responsibility",
+                "All copy will be ready by May 10.",
+                evaluation_mode="interactive",
+            )
+            self.assertEqual(s2.latest_reply_evaluation["evaluation_outcome"], "answered")
+            self.assertTrue(s2.latest_reply_evaluation["scope_updated"])
+            slot2 = next(s for s in s2.slots if s.slot_id == "content_responsibility")
+            self.assertEqual(slot2.status, RequirementStatus.CONFIRMED)
+            self.assertGreaterEqual(len(seen_asked[1]), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -483,6 +483,18 @@ export function ClientClarificationPage({
                     {q.evaluationSummary && (
                       <p className="text-[#777A73] leading-relaxed">{q.evaluationSummary}</p>
                     )}
+                    {q.nextAction && q.status !== 'Answered' && (
+                      <p className="text-[#8C5A2B] leading-relaxed">
+                        <span className="font-semibold">Next action: </span>
+                        {q.nextAction}
+                      </p>
+                    )}
+                    {linkedReq?.resolutionHistory && linkedReq.resolutionHistory.length > 0 && (
+                      <p className="text-[#777A73]">
+                        <span className="font-semibold text-[#343B38]">Previous reply: </span>
+                        &ldquo;{linkedReq.resolutionHistory[0].replyText}&rdquo;
+                      </p>
+                    )}
                   </div>
                 )}
 

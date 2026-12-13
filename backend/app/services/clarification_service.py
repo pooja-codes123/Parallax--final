@@ -49,6 +49,13 @@ def generate_clarifications(
 
         prior = existing_by_slot.get(slot.slot_id)
         workflow_status = prior.workflow_status if prior else QuestionWorkflowStatus.OPEN
+        asked_questions = (
+            list(prior.asked_questions)
+            if prior and prior.asked_questions
+            else [question_text]
+        )
+        if question_text not in asked_questions:
+            asked_questions.append(question_text)
 
         questions.append(
             ClarificationItem(
@@ -64,6 +71,8 @@ def generate_clarifications(
                 evaluation_issues=list(prior.evaluation_issues) if prior else [],
                 evaluation_summary=prior.evaluation_summary if prior else None,
                 last_evaluated_at=prior.last_evaluated_at if prior else None,
+                asked_questions=asked_questions,
+                next_action=prior.next_action if prior else None,
             )
         )
 
@@ -89,6 +98,8 @@ def generate_clarifications(
                     evaluation_issues=list(prior.evaluation_issues),
                     evaluation_summary=prior.evaluation_summary,
                     last_evaluated_at=prior.last_evaluated_at,
+                    asked_questions=list(prior.asked_questions) or [prior.question],
+                    next_action=prior.next_action,
                 )
             )
             included_slots.add(prior.slot_id)
@@ -119,6 +130,8 @@ def update_question_workflow_status(
                     evaluation_issues=list(q.evaluation_issues),
                     evaluation_summary=q.evaluation_summary,
                     last_evaluated_at=q.last_evaluated_at,
+                    asked_questions=list(q.asked_questions) or [q.question],
+                    next_action=q.next_action,
                 )
             )
         else:

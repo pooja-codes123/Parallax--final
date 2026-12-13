@@ -133,7 +133,9 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self) -> None:
         settings = get_settings()
         origin = self.headers.get("Origin", "")
-        if origin and origin in settings.cors_origins:
+        if "*" in settings.cors_origins:
+            self.send_header("Access-Control-Allow-Origin", "*")
+        elif origin and origin in settings.cors_origins:
             self.send_header("Access-Control-Allow-Origin", origin)
         elif settings.cors_origins:
             self.send_header("Access-Control-Allow-Origin", settings.cors_origins[0])
@@ -158,13 +160,50 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _read_chunked_body(self, max_bytes: int) -> bytes:
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            size_line = self.rfile.readline(128)
+            if not size_line:
+                raise ValueError("Incomplete chunked request body.")
+            size_str = size_line.split(b";", 1)[0].strip()
+            if not size_str:
+                raise ValueError("Invalid chunk size in request body.")
+            chunk_len = int(size_str, 16)
+            if chunk_len == 0:
+                while True:
+                    trailer = self.rfile.readline(256)
+                    if not trailer or trailer in (b"\r\n", b"\n"):
+                        break
+                break
+            total += chunk_len
+            if total > max_bytes:
+                raise ValueError("Payload too large.")
+            data = self.rfile.read(chunk_len)
+            if len(data) != chunk_len:
+                raise ValueError("Truncated chunked request body.")
+            chunks.append(data)
+            crlf = self.rfile.readline(4)
+            if crlf not in (b"\r\n", b"\n"):
+                raise ValueError("Malformed chunk terminator in request body.")
+        return b"".join(chunks)
+
     def _read_json_body(self) -> Dict[str, Any]:
-        content_len = int(self.headers.get("Content-Length", "0"))
-        if content_len <= 0:
-            raise ValueError("Empty request body.")
-        if content_len > 256 * 1024:
-            raise ValueError("Payload too large.")
-        raw = self.rfile.read(content_len).decode("utf-8")
+        max_bytes = 256 * 1024
+        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower()
+        if "chunked" in transfer_encoding:
+            raw_bytes = self._read_chunked_body(max_bytes)
+            if not raw_bytes:
+                raise ValueError("Empty request body.")
+            raw = raw_bytes.decode("utf-8")
+        else:
+            content_len = int(self.headers.get("Content-Length", "0"))
+            if content_len <= 0:
+                raise ValueError("Empty request body.")
+            if content_len > max_bytes:
+                raise ValueError("Payload too large.")
+            raw = self.rfile.read(content_len).decode("utf-8")
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
             raise ValueError("JSON body must be an object.")

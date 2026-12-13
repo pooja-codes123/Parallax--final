@@ -13,7 +13,8 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { BriefVersionHistory } from '../components/brief/BriefVersionHistory';
 import { RiskAndDependencyTracker } from '../components/brief/RiskAndDependencyTracker';
 import { ScopeChangeTracker } from '../components/brief/ScopeChangeTracker';
 import { ScopeDriftDetector } from '../components/brief/ScopeDriftDetector';
@@ -30,6 +31,7 @@ import {
   downloadProjectBriefPdf,
   resolveStructuredBrief,
 } from '../services/pdfExport';
+import { buildBriefFromAnalysis } from '../services/demoAnalyzer';
 import {
   DeliverableStatus,
   PageId,
@@ -38,6 +40,7 @@ import {
   ReplyIssueType,
   ScopeAnalysis,
 } from '../types/parallax';
+import { BriefVersionRecord, loadBriefVersions, hasUnsavedBriefChanges } from '../utils/briefVersionHistory';
 import { loadScopeChangeRequests, ScopeChangeRequest } from '../utils/scopeChangeRequests';
 import { loadScopeRegister, OutOfScopeItem } from '../utils/scopeRegister';
 
@@ -67,23 +70,33 @@ interface ProjectBriefPageProps {
     brief: ProjectBrief,
     updatedScopeValidation?: ScopeAnalysis['scopeValidation']
   ) => void;
+  onRestoreAnalysis?: (restoredAnalysis: ScopeAnalysis, restoredLabel: string) => void;
   onNavigate: (page: PageId, focusRequirementId?: string, focusQuestionId?: string) => void;
 }
 
 export function ProjectBriefPage({
   analysis,
   onUpdateBrief,
+  onRestoreAnalysis,
   onNavigate,
 }: ProjectBriefPageProps) {
   const [newDeliverable, setNewDeliverable] = useState('');
   const [newAssumption, setNewAssumption] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [overviewDirty, setOverviewDirty] = useState(false);
   const [includeChecklistInPdf, setIncludeChecklistInPdf] = useState(true);
   const [showExportStructure, setShowExportStructure] = useState(false);
+  const [briefVersionLabel, setBriefVersionLabel] = useState<string>(() => {
+    const initialVersions = loadBriefVersions(analysis.id);
+    if (initialVersions.length === 0) return 'Working Draft';
+    return hasUnsavedBriefChanges(analysis, initialVersions)
+      ? `Working Draft (based on v${initialVersions[0].versionNumber})`
+      : `v${initialVersions[0].versionNumber}`;
+  });
   const [changeRequests, setChangeRequests] = useState<ScopeChangeRequest[]>(() =>
     loadScopeChangeRequests(analysis.id)
   );
@@ -99,6 +112,19 @@ export function ProjectBriefPage({
     setChangeRequests(loadScopeChangeRequests(analysis.id));
     setOutOfScopeItems(loadScopeRegister(analysis.id).outOfScope);
   }, [analysis.id]);
+
+  const handleVersionsChange = useCallback(
+    (versions: BriefVersionRecord[], unsaved: boolean) => {
+      if (versions.length === 0) {
+        setBriefVersionLabel('Working Draft');
+      } else if (unsaved) {
+        setBriefVersionLabel(`Working Draft (based on v${versions[0].versionNumber})`);
+      } else {
+        setBriefVersionLabel(`v${versions[0].versionNumber}`);
+      }
+    },
+    []
+  );
 
   const confirmedRequirements = useMemo(
     () => analysis.requirements.filter((r) => r.status === 'Confirmed'),
@@ -321,21 +347,32 @@ export function ProjectBriefPage({
 
   const handleDownloadPdf = () => {
     setSyncError(null);
+    setIsExportingPdf(true);
     try {
       const filename = downloadProjectBriefPdf(analysis, {
         includeChecklist: includeChecklistInPdf,
+        briefVersionLabel,
+        scopeChangeRequests: changeRequests,
+        scopeRegister: loadScopeRegister(analysis.id),
       });
-      setSyncNotice(`Downloaded PDF brief: ${filename}`);
+      setSyncNotice(`Downloaded PDF brief (${briefVersionLabel}): ${filename}`);
     } catch (err) {
       setSyncError(
         err instanceof Error ? err.message : 'Unable to generate PDF export right now.'
       );
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
   const markdownBrief = useMemo(
-    () => buildExportableBriefMarkdown(analysis, includeChecklistInPdf),
-    [analysis, includeChecklistInPdf]
+    () =>
+      buildExportableBriefMarkdown(analysis, includeChecklistInPdf, {
+        briefVersionLabel,
+        scopeChangeRequests: changeRequests,
+        scopeRegister: loadScopeRegister(analysis.id),
+      }),
+    [analysis, includeChecklistInPdf, briefVersionLabel, changeRequests, outOfScopeItems]
   );
 
   return (
@@ -343,9 +380,14 @@ export function ProjectBriefPage({
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#343B38]">
-            Project Brief Generator
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#343B38]">
+              Project Brief Generator
+            </h1>
+            <span className="rounded border border-[#E5E2D9] bg-[#F7F5EF] px-2 py-0.5 font-mono text-[11px] font-medium text-[#557665]">
+              {briefVersionLabel}
+            </span>
+          </div>
           <p className="mt-1.5 text-sm text-[#777A73]">
             Editable scope brief for <span className="font-medium text-[#343B38]">{analysis.title}</span>.
             Only verified requirements appear in Confirmed Scope.
@@ -383,10 +425,11 @@ export function ProjectBriefPage({
           <button
             type="button"
             onClick={handleDownloadPdf}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#557665] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#466253] transition-colors min-h-[38px]"
+            disabled={isExportingPdf}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#557665] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#466253] disabled:opacity-60 transition-colors min-h-[38px]"
           >
             <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Download PDF</span>
+            <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
           </button>
         </div>
       </div>
@@ -931,6 +974,29 @@ export function ProjectBriefPage({
 
       {/* 11. Evidence-Based Scope Drift Detector (On-Demand Comparison Only) */}
       <ScopeDriftDetector analysis={analysis} />
+
+      {/* 12. Smart Brief Version History */}
+      <BriefVersionHistory
+        analysis={analysis}
+        onRestoreVersion={(restored, label) => {
+          const autoOverview = buildBriefFromAnalysis(
+            restored.title,
+            restored.rawRequest,
+            restored.requirements,
+            restored.clarifications,
+            undefined,
+            restored.clientName
+          ).overview;
+          if (onRestoreAnalysis) {
+            onRestoreAnalysis(restored, label);
+          } else {
+            onUpdateBrief(restored.brief, restored.scopeValidation);
+          }
+          setOverviewDirty(restored.brief.overview.trim() !== autoOverview.trim());
+          setSyncNotice(`Restored project brief to ${label}.`);
+        }}
+        onVersionsChange={handleVersionsChange}
+      />
     </div>
   );
 }

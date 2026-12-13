@@ -61,6 +61,7 @@ class AIReplyEvaluationOutput:
     ai_addressed_aspects: List[str] = field(default_factory=list)
     ai_missing_aspects: List[str] = field(default_factory=list)
     ai_contradiction_reason: Optional[str] = None
+    ai_follow_up_question: Optional[str] = None
 
 
 class AIProvider(ABC):
@@ -371,8 +372,12 @@ class ConservativeFallbackExtractor:
         # Check simple conflict between different explicit answers in original vs reply
         conflicts = False
         if existing_spans and spans:
+            non_provisional_existing = [
+                s for s in existing_spans
+                if not re.search(r"\b(?:at\s+least|minimum)\b", s.text, re.IGNORECASE)
+            ]
             orig_nums = {
-                n for s in existing_spans for n in re.findall(r"\b\d+\b", s.text)
+                n for s in non_provisional_existing for n in re.findall(r"\b\d+\b", s.text)
             }
             rep_nums = {n for s in spans for n in re.findall(r"\b\d+\b", s.text)}
             if orig_nums and rep_nums and orig_nums != rep_nums:

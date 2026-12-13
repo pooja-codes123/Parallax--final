@@ -123,8 +123,31 @@ export function buildSyncedSessionPayload(analysis: ScopeAnalysis): Record<strin
       if (!localReq) return slot;
       const priorityScore =
         localReq.ambiguity * (localReq.scopeImpact + localReq.relativeEffort);
+      const statusChanged = String(slot.status || '') !== localReq.status;
       return {
         ...slot,
+        ...(statusChanged
+          ? {
+              status: localReq.status,
+              exact_evidence:
+                localReq.evidence ??
+                (localReq.status === 'Missing' ? 'No evidence' : 'Unclear evidence'),
+              ...(localReq.status !== 'Confirmed'
+                ? {
+                    candidate_interpretations: Array.isArray(slot.candidate_interpretations)
+                      ? (slot.candidate_interpretations as Array<Record<string, unknown>>).map(
+                          (c) => ({
+                            ...c,
+                            pass1_entailed: false,
+                            pass2_entailed: false,
+                            surviving: false,
+                          })
+                        )
+                      : [],
+                  }
+                : {}),
+            }
+          : {}),
         ambiguity_score: localReq.ambiguity,
         scope_impact_score: localReq.scopeImpact,
         relative_effort_score: localReq.relativeEffort,
@@ -143,6 +166,8 @@ export function buildSyncedSessionPayload(analysis: ScopeAnalysis): Record<strin
           ...q,
           question: localQ.question,
           workflow_status: mapFrontendWorkflowToBackend(localQ.status),
+          asked_questions: localQ.askedQuestions ?? q.asked_questions,
+          next_action: localQ.nextAction ?? q.next_action,
         };
       }
     );
@@ -388,11 +413,20 @@ export async function resolveRequirement(
         if (hasReplyText && matchesCustom) {
           return {
             ...q,
+            question:
+              hasReplyText && replyEval && !replyEval.scope_updated && replyEval.follow_up_question
+                ? replyEval.follow_up_question
+                : q.question,
             status: nextClarificationStatus,
             evaluationOutcome: replyEval?.evaluation_outcome ?? q.evaluationOutcome,
             evaluationIssues: replyEval?.detected_issues ?? q.evaluationIssues,
             evaluationSummary: replyEval?.summary ?? q.evaluationSummary,
             lastEvaluatedAt: replyEval?.evaluated_at ?? q.lastEvaluatedAt,
+            askedQuestions:
+              hasReplyText && replyEval?.follow_up_question
+                ? Array.from(new Set([...(q.askedQuestions || [q.question]), replyEval.follow_up_question]))
+                : q.askedQuestions,
+            nextAction: replyEval?.next_action ?? q.nextAction,
           };
         }
         return q;
@@ -425,6 +459,8 @@ export async function resolveRequirement(
         issueDetails: replyEval?.issue_details,
         clarificationStatusAfter: replyEval?.clarification_status_label,
         scopeUpdated: replyEval?.scope_updated ?? data.canConfirm,
+        followUpQuestion: replyEval?.follow_up_question,
+        nextAction: replyEval?.next_action,
       };
       return {
         ...req,
@@ -515,11 +551,29 @@ export async function resolveRequirementLocalDemo(
       ? { ...targetQuestion, question: payload.clarificationQuestion }
       : targetQuestion;
 
+  const priorValidReplies = (targetReq.resolutionHistory || [])
+    .filter(
+      (rec) =>
+        rec.evaluationOutcome !== 'unanswered' &&
+        !rec.detectedIssues?.includes('contradictory') &&
+        !rec.detectedIssues?.includes('vague') &&
+        rec.replyText.trim().length > 0
+    )
+    .map((rec) => rec.replyText.trim());
+  const askedHistory = Array.from(
+    new Set([
+      ...(targetQuestion?.askedQuestions || []),
+      ...(effectiveQuestion?.question ? [effectiveQuestion.question] : []),
+    ])
+  );
+
   const result = evaluateClientReplyDemo(
     payload.analysisId,
     targetReq,
     payload.replyText,
-    effectiveQuestion
+    effectiveQuestion,
+    priorValidReplies,
+    askedHistory
   );
   const trimmedAssumption = payload.workingAssumption?.trim() || null;
   if (!payload.replyText.trim() && trimmedAssumption) {

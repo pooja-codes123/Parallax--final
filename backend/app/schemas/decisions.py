@@ -104,3 +104,5 @@ class ClarificationQuestionSchema(BaseModel):
     evaluation_issues: List[str] = Field(default_factory=list)
     evaluation_summary: Optional[str] = None
     last_evaluated_at: Optional[str] = None
+    asked_questions: List[str] = Field(default_factory=list)
+    next_action: Optional[str] = None

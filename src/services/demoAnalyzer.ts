@@ -1223,70 +1223,214 @@ function detectDemoContradiction(
 function checkDemoQuestionCompleteness(
   requirement: RequirementItem,
   questionText: string,
-  replyText: string
-): { addressed: string[]; missing: string[] } {
+  replyText: string,
+  priorReplies: string[] = []
+): { addressed: string[]; missing: string[]; newlyAddressed: boolean } {
   const lower = replyText.toLowerCase();
+  const priorLower = priorReplies.join(' ').toLowerCase();
+  const combined = `${priorLower} ${lower}`.trim();
   const qLower = questionText.toLowerCase();
   const reqLower = requirement.name.toLowerCase();
   const addressed: string[] = [];
   const missing: string[] = [];
+  let newlyAddressed = false;
 
   if (reqLower.includes('content') || reqLower.includes('copy')) {
-    const hasOwner =
-      /\b(we|our\s+team|client|you|your\s+team|freelancer|agency|copywriter)\b[^.?!]*\b(provide|supply|write|deliver|send|handle|ready|included|not\s+needed)\b/i.test(
-        lower
-      ) || /\b(copy\s+is\s+ready|copywriting\s+(?:is\s+)?(?:included|not\s+needed))\b/i.test(lower);
-    const hasTiming =
-      /\b(before\s+(?:build|design|kickoff)|already\s+ready|ready\s+now|by\s+[a-z]+\s+\d+|by\s+\d{1,2}\/\d{1,2}|within\s+\d+\s*(?:days?|weeks?)|next\s+week|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(
-        lower
-      );
+    const ownerRe =
+      /\b(we|our\s+team|internal\s+team|client|you|your\s+team|freelancer|agency|copywriter)\b[^.?!]*\b(provide|supply|write|deliver|send|handle|ready|included|not\s+needed)\b/i;
+    const ownerCopyRe = /\b(copy\s+is\s+ready|copywriting\s+(?:is\s+)?(?:included|not\s+needed))\b/i;
+    const timingRe =
+      /\b(before\s+(?:build|design|kickoff)|already\s+ready|ready\s+now|by\s+[a-z]+\s+\d+|by\s+\d{1,2}\/\d{1,2}|within\s+\d+\s*(?:days?|weeks?)|next\s+week|january|february|march|april|may|june|july|august|september|october|november|december)\b/i;
+    const hasOwner = ownerRe.test(combined) || ownerCopyRe.test(combined);
+    const hasTiming = timingRe.test(combined);
+    if (ownerRe.test(lower) || ownerCopyRe.test(lower) || timingRe.test(lower)) {
+      newlyAddressed = true;
+    }
     if (hasOwner) addressed.push('Content ownership identified');
-    else if (qLower.includes('who')) missing.push('Who will supply or write the copy is not specified');
+    else if (qLower.includes('who') || !hasTiming)
+      missing.push('Who will supply or write the copy is not specified');
     if (hasTiming) addressed.push('Asset readiness / handoff timing stated');
     else if (qLower.includes('when') || qLower.includes('ready'))
       missing.push('When the content and assets will be ready is missing');
-    return { addressed, missing };
+    return { addressed, missing, newlyAddressed };
   }
 
   if (reqLower.includes('design') || reqLower.includes('brand')) {
-    const hasRef = /(https?:\/\/\S+|figma|style\s+guide|brand\s+kit|mockups?|wireframes?)/i.test(
-      lower
-    );
-    const hasBrandStatus = /\b(brand\s+guidelines|logo|colors|fonts|already\s+have|no\s+brand|propose)\b/i.test(
-      lower
-    );
+    const refRe = /(https?:\/\/\S+|figma|style\s+guide|brand\s+kit|mockups?|wireframes?)/i;
+    const brandStatusRe = /\b(brand\s+guidelines|logo|colors|fonts|already\s+have|no\s+brand|propose)\b/i;
+    const hasRef = refRe.test(combined);
+    const hasBrandStatus = brandStatusRe.test(combined);
+    if (refRe.test(lower) || brandStatusRe.test(lower)) newlyAddressed = true;
     if (hasRef) addressed.push('Visual reference or Figma link provided');
     if (hasBrandStatus) addressed.push('Brand guideline status addressed');
     else if (qLower.includes('brand guidelines') && hasRef && !hasBrandStatus) {
       missing.push('Confirm whether brand guidelines (logo, colors, fonts) already exist');
     }
-    return { addressed, missing };
+    return { addressed, missing, newlyAddressed };
   }
 
   if (reqLower.includes('hosting') || reqLower.includes('deploy')) {
-    const hasHost =
-      /\b(vercel|netlify|aws|cloudflare|webflow|wordpress|shopify|godaddy|bluehost|recommend|managed\s+hosting)\b/i.test(
-        lower
-      );
-    const hasDomain =
-      /\b(domain|dns|registrar|account|already\s+own|already\s+have|we\s+own)\b/i.test(lower);
+    const hostRe =
+      /\b(vercel|netlify|aws|cloudflare|webflow|wordpress|shopify|godaddy|bluehost|recommend|managed\s+hosting)\b/i;
+    const domainRe = /\b(domain|dns|registrar|account|already\s+own|already\s+have|we\s+own)\b/i;
+    const hasHost = hostRe.test(combined);
+    const hasDomain = domainRe.test(combined);
+    if (hostRe.test(lower) || domainRe.test(lower)) newlyAddressed = true;
     if (hasHost) addressed.push('Hosting target stated');
-    else if (qLower.includes('where') || qLower.includes('hosted'))
+    else if (qLower.includes('where') || qLower.includes('hosted') || qLower.includes('hosting platform'))
       missing.push('Preferred hosting platform is missing');
     if (hasDomain) addressed.push('Domain / DNS ownership addressed');
     else if (qLower.includes('domain') || qLower.includes('dns'))
       missing.push('Domain and DNS access ownership is not confirmed');
-    return { addressed, missing };
+    return { addressed, missing, newlyAddressed };
   }
 
-  return { addressed, missing };
+  if (reqLower.includes('page')) {
+    const provisional = /\b(at\s+least|minimum\s+of|still\s+deciding|still\s+confirming|rough\s+estimate)\b/i.test(
+      lower
+    );
+    const hasCount = /\b(single-page|one-page|\d+\s*(?:pages?|screens?|views?))\b/i.test(lower);
+    if (hasCount) {
+      newlyAddressed = true;
+      if (provisional) {
+        addressed.push('Provisional page count range mentioned');
+        missing.push('Confirm the exact final page count and full page list');
+      } else {
+        addressed.push('Exact page count specified');
+      }
+    } else if (provisional) {
+      missing.push('Confirm the exact final page count and full page list');
+    }
+    return { addressed, missing, newlyAddressed };
+  }
+
+  if (reqLower.includes('deadline') || reqLower.includes('timeline')) {
+    const conditional =
+      /\b(depending\s+on|after\s+(?:board|internal)\s+approval|once\s+(?:copy|assets)\s+is\s+ready|pending\s+sign-?off)\b/i.test(
+        lower
+      );
+    const hasDate =
+      /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d+\s*(?:weeks?|days?|months?)\b/i.test(
+        lower
+      );
+    if (hasDate && !conditional) {
+      newlyAddressed = true;
+      addressed.push('Target delivery timeframe stated');
+    } else if (conditional) {
+      if (hasDate) {
+        addressed.push('Tentative milestone window mentioned');
+        newlyAddressed = true;
+      }
+      missing.push('Confirm a firm launch date or fixed number of weeks independent of approvals');
+    }
+    return { addressed, missing, newlyAddressed };
+  }
+
+  if (reqLower.includes('integration') || reqLower.includes('payment')) {
+    const providerRe = /\b(stripe|paypal|upi|razorpay|hubspot|salesforce|calendly|google\s+analytics|ga4|mailchimp|no\s+(?:third-party\s+)?integrations?|none\s+needed)\b/i;
+    const uncertainRe = /\b(still\s+deciding|still\s+confirming|either\s+\w+\s+or|or\s+paypal)\b/i;
+    if (providerRe.test(lower) && !uncertainRe.test(lower)) {
+      newlyAddressed = true;
+      addressed.push('Specific integration provider or non-integration scope stated');
+    } else if (uncertainRe.test(lower) || /\b(payment|payments|crm|analytics|scheduling)\b/i.test(lower)) {
+      newlyAddressed = true;
+      addressed.push('Integration category mentioned');
+      missing.push('Specify the exact third-party tools or providers needed at launch');
+    }
+    return { addressed, missing, newlyAddressed };
+  }
+
+  if (reqLower.includes('feature')) {
+    const deferralRe = /\b(still\s+deciding|still\s+confirming|for\s+phase\s+1\s+only|not\s+sure\s+what\s+else)\b/i;
+    const featRe = /\b(search|booking|login|member\s+accounts?|user\s+accounts?|filter|catalog|blog|cms|dashboard|portal|informational\s+only)\b/i;
+    if (featRe.test(lower)) {
+      newlyAddressed = true;
+      addressed.push('Launch features named');
+    }
+    if (deferralRe.test(lower)) {
+      missing.push('Confirm which interactive features must be included at launch vs. deferred');
+    }
+    return { addressed, missing, newlyAddressed };
+  }
+
+  return { addressed, missing, newlyAddressed };
+}
+
+function buildDemoAdaptiveFollowUp(
+  requirement: RequirementItem,
+  outcome: ReplyEvaluationOutcome,
+  issues: ReplyIssueType[],
+  addressed: string[],
+  missing: string[],
+  effectiveQuestion: string,
+  askedQuestions: string[],
+  vagueHint: string | null,
+  contradictionReason: string | null
+): { followUpQuestion: string | null; nextAction: string } {
+  if (outcome === 'answered' && issues.length === 0) {
+    return {
+      followUpQuestion: null,
+      nextAction: `Confirmed "${requirement.name}" in scope. No further clarification needed.`,
+    };
+  }
+
+  const normalize = (q: string) => q.trim().replace(/\s+/g, ' ').toLowerCase();
+  const seen = new Set(
+    [effectiveQuestion, ...askedQuestions].filter((q) => q.trim().length > 0).map(normalize)
+  );
+  const reqLower = requirement.name.toLowerCase();
+  let candidate: string;
+  let nextAction: string;
+
+  if (outcome === 'partially_answered') {
+    const gap = missing[0] || `the remaining details for ${requirement.name}`;
+    const ack = addressed[0]
+      ? `Thanks—we noted ${addressed[0].replace(/\.$/, '').toLowerCase()}.`
+      : `Thanks for the partial update on ${requirement.name}.`;
+    if (reqLower.includes('content') && (gap.toLowerCase().includes('when') || gap.toLowerCase().includes('ready'))) {
+      candidate = `${ack} When will the written copy be ready for handoff?`;
+    } else if (reqLower.includes('content') && gap.toLowerCase().includes('who')) {
+      candidate = `${ack} Who will write or supply the written copy?`;
+    } else if (reqLower.includes('hosting') && gap.toLowerCase().includes('domain')) {
+      candidate = `${ack} Do you already own the domain name and DNS registrar account?`;
+    } else if (reqLower.includes('page')) {
+      candidate = `${ack} What is the exact final page count and full list of pages?`;
+    } else {
+      candidate = `${ack} Could you confirm the remaining detail: ${gap.replace(/\.$/, '')}?`;
+    }
+    nextAction = `Follow up only on remaining detail: ${gap}`;
+  } else if (issues.includes('contradictory')) {
+    candidate = `We noticed conflicting statements for ${requirement.name} (${contradictionReason || 'latest reply conflicts with prior evidence'}). Which exact option should we lock as final?`;
+    nextAction = `Ask client to resolve conflicting statements for ${requirement.name}.`;
+  } else if (issues.includes('vague')) {
+    const phrase = vagueHint || 'uncertain phrasing';
+    candidate = `To clarify "${phrase}" for ${requirement.name}, could you confirm exact numbers, dates, or concrete criteria?`;
+    nextAction = `Request specific, measurable criteria to replace "${phrase}".`;
+  } else {
+    candidate = `Your last reply did not cover ${requirement.name}. Could you share a direct decision so we can update scope?`;
+    nextAction = `Re-prompt client specifically for ${requirement.name}; prior reply was off-topic or empty.`;
+  }
+
+  if (seen.has(normalize(candidate))) {
+    const detail = missing[0] || requirement.name;
+    candidate = `Follow-up #${seen.size} for ${requirement.name}: please specify ${detail.replace(/\.$/, '')}?`;
+    let bump = 1;
+    while (seen.has(normalize(candidate))) {
+      bump += 1;
+      candidate = `Follow-up #${seen.size + bump} for ${requirement.name}: please confirm a final decision on ${detail.replace(/\.$/, '')}?`;
+    }
+  }
+
+  return { followUpQuestion: candidate, nextAction };
 }
 
 export function evaluateClientReplyDemo(
   analysisId: string,
   requirement: RequirementItem,
   replyText: string,
-  clarificationQuestion?: ClarificationQuestion
+  clarificationQuestion?: ClarificationQuestion,
+  priorReplies: string[] = [],
+  askedQuestions: string[] = []
 ): ResolveResponse {
   void analysisId;
   const trimmed = replyText.trim();
@@ -1304,17 +1448,18 @@ export function evaluateClientReplyDemo(
     /\b(\d+\s*(?:pages?|screens?|views?|sections?|weeks?|days?|months?|hours?))\b/i,
     /\b((?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?)\b/i,
     /\b(\$\s?\d[\d,]*(?:\s*-\s*\$?\d[\d,]*)?)\b/i,
-    /\b(we\s+will\s+provide[^.,;]*|our\s+team\s+will\s+supply[^.,;]*|you\s+write[^.,;]*|copywriting\s+is\s+not\s+needed[^.,;]*|already\s+have\s+our\s+brand\s+kit[^.,;]*)\b/i,
+    /\b(we\s+will\s+provide[^.,;]*|our\s+(?:internal\s+)?team\s+will\s+(?:supply|write|handle)[^.,;]*|you\s+write[^.,;]*|copywriting\s+is\s+not\s+needed[^.,;]*|already\s+have\s+our\s+brand\s+kit[^.,;]*)\b/i,
     /\b(home,\s*about[^.;]*|figma\s+link[^.;]*|hosted\s+on\s+\w+|vercel|netlify|shopify|wordpress|webflow|stripe|upi(?:\s+payments?)?|registration\s+(?:is\s+)?(?:required|not\s+required))\b/i,
     /https?:\/\/\S+/i,
   ];
 
   const concreteEvidence = extractQuotedMatch(trimmed, concreteEvidencePatterns);
   const contradictionReason = detectDemoContradiction(requirement, trimmed);
-  const { addressed, missing } = checkDemoQuestionCompleteness(
+  const { addressed, missing, newlyAddressed } = checkDemoQuestionCompleteness(
     requirement,
     questionText,
-    trimmed
+    trimmed,
+    priorReplies
   );
 
   const isFiller =
@@ -1347,6 +1492,7 @@ export function evaluateClientReplyDemo(
     trimmed.length > 0 &&
     !concreteEvidence &&
     !vagueReplyMatch &&
+    !newlyAddressed &&
     (isFiller || (overlapCount === 0 && addressed.length === 0 && trimmed.length < 60));
 
   if (isIrrelevant) {
@@ -1356,7 +1502,7 @@ export function evaluateClientReplyDemo(
     );
   }
 
-  if (!isIrrelevant && (missing.length > 0 || (!concreteEvidence && trimmed.length < 20))) {
+  if (!isIrrelevant && (missing.length > 0 || (!concreteEvidence && !newlyAddressed && trimmed.length < 20))) {
     issues.push('incomplete');
     if (missing.length > 0) {
       issueDetails.push(`Incomplete response: ${missing[0]}`);
@@ -1418,12 +1564,28 @@ export function evaluateClientReplyDemo(
       'Reply is too brief to verify concrete scope facts. Ask for specific numbers, dates, or deliverables before confirming.';
   }
 
-  const addressedAspects =
-    addressed.length > 0
+  const effectiveAddressed = isIrrelevant
+    ? []
+    : addressed.length > 0
       ? addressed
       : canConfirm && extractedEvidence
         ? [`Verified statement provided: "${extractedEvidence}"`]
         : [];
+  const effectiveMissing = isIrrelevant
+    ? [`A direct response addressing ${requirement.name} is still required.`]
+    : missing;
+
+  const { followUpQuestion, nextAction } = buildDemoAdaptiveFollowUp(
+    requirement,
+    outcome,
+    issues,
+    effectiveAddressed,
+    effectiveMissing,
+    questionText,
+    askedQuestions,
+    vagueReplyMatch,
+    contradictionReason
+  );
 
   const replyEvaluation: ReplyEvaluationDetails = {
     question_id: questionId,
@@ -1433,13 +1595,15 @@ export function evaluateClientReplyDemo(
     evaluation_outcome: outcome,
     detected_issues: issues,
     issue_details: issueDetails,
-    addressed_aspects: addressedAspects,
-    missing_aspects: missing,
+    addressed_aspects: effectiveAddressed,
+    missing_aspects: effectiveMissing,
     recommended_workflow_status: clarificationStatusLabel === 'Answered' ? 'Answered' : 'Open',
     clarification_status_label: clarificationStatusLabel,
     scope_updated: canConfirm,
     summary: explanation,
     evaluated_at: now,
+    follow_up_question: followUpQuestion,
+    next_action: nextAction,
   };
 
   return {

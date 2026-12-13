@@ -1,25 +1,46 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { InteractiveDemoGuide } from './components/demo/InteractiveDemoGuide';
 import { WorkspaceShell } from './components/layout/WorkspaceShell';
-import { INITIAL_DEMO_ACTIVITIES, INITIAL_DEMO_ANALYSES } from './data/demoData';
+import { INITIAL_DEMO_ANALYSES, INITIAL_DEMO_ACTIVITIES } from './data/demoData';
 import {
   createInteractiveDemoAnalysis,
   INTERACTIVE_DEMO_STEPS,
 } from './data/interactiveDemo';
-import { AnalysisResultsPage } from './pages/AnalysisResultsPage';
-import { ClientClarificationPage } from './pages/ClientClarificationPage';
-import { DashboardPage } from './pages/DashboardPage';
 import { LandingPage } from './pages/LandingPage';
-import { NewAnalysisPage } from './pages/NewAnalysisPage';
-import { ProjectBriefPage } from './pages/ProjectBriefPage';
-import { ReplyResolutionPage } from './pages/ReplyResolutionPage';
-import { ScopeIntelligencePage } from './pages/ScopeIntelligencePage';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const NewAnalysisPage = lazy(() =>
+  import('./pages/NewAnalysisPage').then((m) => ({ default: m.NewAnalysisPage }))
+);
+const AnalysisResultsPage = lazy(() =>
+  import('./pages/AnalysisResultsPage').then((m) => ({ default: m.AnalysisResultsPage }))
+);
+const ScopeIntelligencePage = lazy(() =>
+  import('./pages/ScopeIntelligencePage').then((m) => ({ default: m.ScopeIntelligencePage }))
+);
+const ClientClarificationPage = lazy(() =>
+  import('./pages/ClientClarificationPage').then((m) => ({ default: m.ClientClarificationPage }))
+);
+const ReplyResolutionPage = lazy(() =>
+  import('./pages/ReplyResolutionPage').then((m) => ({ default: m.ReplyResolutionPage }))
+);
+const ProjectBriefPage = lazy(() =>
+  import('./pages/ProjectBriefPage').then((m) => ({ default: m.ProjectBriefPage }))
+);
 import { checkHealth } from './services/api';
 import {
   buildBriefFromAnalysis,
   buildScopeValidationReportDemo,
   enrichRequirementsValidationDemo,
 } from './services/demoAnalyzer';
+import {
+  loadActiveAnalysisId,
+  loadWorkspaceAnalyses,
+  saveActiveAnalysisId,
+  saveWorkspaceAnalyses,
+} from './utils/analysisStorage';
 import {
   ActivityEntry,
   ClarificationStatus,
@@ -30,51 +51,14 @@ import {
   ScopeAnalysis,
 } from './types/parallax';
 
-const BRIEF_PROGRESS_STORAGE_KEY = 'parallax_brief_progress_v1';
-
-type StoredBriefMap = Record<string, ProjectBrief>;
-
-function loadStoredBriefs(): StoredBriefMap {
-  try {
-    const raw = window.localStorage.getItem(BRIEF_PROGRESS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as StoredBriefMap) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveStoredBrief(analysisId: string, brief: ProjectBrief): void {
-  try {
-    const current = loadStoredBriefs();
-    current[analysisId] = brief;
-    window.localStorage.setItem(BRIEF_PROGRESS_STORAGE_KEY, JSON.stringify(current));
-  } catch {
-    // Ignore storage quota or private browsing errors cleanly
-  }
-}
-
-function hydrateInitialAnalyses(): ScopeAnalysis[] {
-  const stored = loadStoredBriefs();
-  return INITIAL_DEMO_ANALYSES.map((item) => {
-    const savedBrief = stored[item.id];
-    if (!savedBrief) return item;
-    return {
-      ...item,
-      brief: {
-        ...item.brief,
-        ...savedBrief,
-        structuredBrief: item.brief.structuredBrief,
-      },
-    };
-  });
-}
-
 export default function App() {
   const [currentPage, setCurrentPage] = useState<PageId>('landing');
-  const [analyses, setAnalyses] = useState<ScopeAnalysis[]>(hydrateInitialAnalyses);
-  const [activeAnalysisId, setActiveAnalysisId] = useState<string>(INITIAL_DEMO_ANALYSES[0].id);
+  const [analyses, setAnalyses] = useState<ScopeAnalysis[]>(() =>
+    loadWorkspaceAnalyses(INITIAL_DEMO_ANALYSES)
+  );
+  const [activeAnalysisId, setActiveAnalysisId] = useState<string>(() =>
+    loadActiveAnalysisId(loadWorkspaceAnalyses(INITIAL_DEMO_ANALYSES))
+  );
   const [focusedRequirementId, setFocusedRequirementId] = useState<string | null>(null);
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);
   const [activities, setActivities] = useState<ActivityEntry[]>(INITIAL_DEMO_ACTIVITIES);
@@ -105,6 +89,16 @@ export default function App() {
   useEffect(() => {
     void refreshHealth();
   }, [refreshHealth]);
+
+  useEffect(() => {
+    saveWorkspaceAnalyses(analyses);
+  }, [analyses]);
+
+  useEffect(() => {
+    if (!demoModeActive && activeAnalysisId) {
+      saveActiveAnalysisId(activeAnalysisId);
+    }
+  }, [activeAnalysisId, demoModeActive]);
 
   const activeAnalysis =
     analyses.find((a) => a.id === activeAnalysisId) || analyses[0];
@@ -399,6 +393,8 @@ export default function App() {
             issueDetails: replyEval?.issue_details,
             clarificationStatusAfter: replyEval?.clarification_status_label,
             scopeUpdated: evaluation.canConfirm,
+            followUpQuestion: replyEval?.follow_up_question,
+            nextAction: replyEval?.next_action,
           };
           return {
             ...req,
@@ -434,13 +430,27 @@ export default function App() {
                 ? q.id === questionId
                 : q.requirementId === requirementId;
               if (!matches) return q;
+              const nextQuestionText =
+                !evaluation.canConfirm && replyEval?.follow_up_question
+                  ? replyEval.follow_up_question
+                  : q.question;
+              const nextAsked = Array.from(
+                new Set([
+                  ...(q.askedQuestions || [q.question]),
+                  q.question,
+                  nextQuestionText,
+                ])
+              );
               return {
                 ...q,
+                question: nextQuestionText,
                 status: nextClarStatus,
                 evaluationOutcome: replyEval?.evaluation_outcome ?? q.evaluationOutcome,
                 evaluationIssues: replyEval?.detected_issues ?? q.evaluationIssues,
                 evaluationSummary: replyEval?.summary ?? q.evaluationSummary,
                 lastEvaluatedAt: replyEval?.evaluated_at ?? now,
+                askedQuestions: nextAsked,
+                nextAction: replyEval?.next_action ?? q.nextAction,
               };
             })
           : prev.clarifications;
@@ -519,9 +529,6 @@ export default function App() {
   };
 
   const handleUpdateBrief = (brief: ProjectBrief, updatedScopeValidation?: ScopeAnalysis['scopeValidation']) => {
-    if (!demoModeActive) {
-      saveStoredBrief(activeAnalysis.id, brief);
-    }
     updateActiveAnalysis((prev) => {
       const nextValidation = updatedScopeValidation
         ? updatedScopeValidation
@@ -556,6 +563,16 @@ export default function App() {
         scopeValidation: nextValidation,
       };
     });
+  };
+
+  const handleRestoreBriefVersion = (restoredAnalysis: ScopeAnalysis, restoredLabel: string) => {
+    updateActiveAnalysis(() => restoredAnalysis);
+    logActivity(
+      effectiveAnalysis.id,
+      effectiveAnalysis.title,
+      'Restored brief version',
+      `Restored project brief snapshot (${restoredLabel}).`
+    );
   };
 
   if (currentPage === 'landing') {
@@ -598,65 +615,74 @@ export default function App() {
         ) : undefined
       }
     >
-      {currentPage === 'dashboard' && (
-        <DashboardPage
-          analyses={analyses}
-          activeAnalysisId={activeAnalysis.id}
-          activities={activities}
-          onSelectAndOpen={handleSelectAndOpen}
-          onNavigate={navigate}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div className="rounded-xl border border-[#E5E2D9] bg-white p-8 text-center text-sm text-[#777A73]">
+            Loading workspace view...
+          </div>
+        }
+      >
+        {currentPage === 'dashboard' && (
+          <DashboardPage
+            analyses={analyses}
+            activeAnalysisId={activeAnalysis.id}
+            activities={activities}
+            onSelectAndOpen={handleSelectAndOpen}
+            onNavigate={navigate}
+          />
+        )}
 
-      {currentPage === 'new-analysis' && (
-        <NewAnalysisPage
-          health={health}
-          isCheckingHealth={isCheckingHealth}
-          onRetryHealth={refreshHealth}
-          onAnalysisCreated={handleAnalysisCreated}
-        />
-      )}
+        {currentPage === 'new-analysis' && (
+          <NewAnalysisPage
+            health={health}
+            isCheckingHealth={isCheckingHealth}
+            onRetryHealth={refreshHealth}
+            onAnalysisCreated={handleAnalysisCreated}
+          />
+        )}
 
-      {currentPage === 'results' && (
-        <AnalysisResultsPage analysis={effectiveAnalysis} onNavigate={navigate} />
-      )}
+        {currentPage === 'results' && (
+          <AnalysisResultsPage analysis={effectiveAnalysis} onNavigate={navigate} />
+        )}
 
-      {currentPage === 'intelligence' && (
-        <ScopeIntelligencePage
-          analysis={effectiveAnalysis}
-          onUpdateScores={handleUpdateScores}
-          onNavigate={navigate}
-        />
-      )}
+        {currentPage === 'intelligence' && (
+          <ScopeIntelligencePage
+            analysis={effectiveAnalysis}
+            onUpdateScores={handleUpdateScores}
+            onNavigate={navigate}
+          />
+        )}
 
-      {currentPage === 'clarification' && (
-        <ClientClarificationPage
-          analysis={effectiveAnalysis}
-          focusedRequirementId={focusedRequirementId}
-          onUpdateQuestion={handleUpdateQuestion}
-          onUpdateStatus={handleUpdateQuestionStatus}
-          onAddCustomQuestion={handleAddCustomQuestion}
-          onNavigate={navigate}
-        />
-      )}
+        {currentPage === 'clarification' && (
+          <ClientClarificationPage
+            analysis={effectiveAnalysis}
+            focusedRequirementId={focusedRequirementId}
+            onUpdateQuestion={handleUpdateQuestion}
+            onUpdateStatus={handleUpdateQuestionStatus}
+            onAddCustomQuestion={handleAddCustomQuestion}
+            onNavigate={navigate}
+          />
+        )}
 
-      {currentPage === 'reply' && (
-        <ReplyResolutionPage
-          analysis={effectiveAnalysis}
-          focusedRequirementId={focusedRequirementId}
-          focusedQuestionId={focusedQuestionId}
-          onApplyResolution={handleApplyResolution}
-          onNavigate={navigate}
-        />
-      )}
+        {currentPage === 'reply' && (
+          <ReplyResolutionPage
+            analysis={effectiveAnalysis}
+            focusedRequirementId={focusedRequirementId}
+            focusedQuestionId={focusedQuestionId}
+            onApplyResolution={handleApplyResolution}
+            onNavigate={navigate}
+          />
+        )}
 
-      {currentPage === 'brief' && (
-        <ProjectBriefPage
-          analysis={effectiveAnalysis}
-          onUpdateBrief={handleUpdateBrief}
-          onNavigate={navigate}
-        />
-      )}
+        {currentPage === 'brief' && (
+          <ProjectBriefPage
+            analysis={effectiveAnalysis}
+            onUpdateBrief={handleUpdateBrief}
+            onRestoreAnalysis={handleRestoreBriefVersion}
+            onNavigate={navigate}
+          />
+        )}
+      </Suspense>
     </WorkspaceShell>
   );
 }

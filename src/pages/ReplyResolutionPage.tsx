@@ -577,6 +577,12 @@ export function ReplyResolutionPage({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-[#343B38]">
                   Clarification Question ({selectedQuestion.status})
+                  {selectedQuestion.askedQuestions &&
+                    selectedQuestion.askedQuestions.length > 1 && (
+                      <span className="ml-2 font-mono text-[11px] font-normal text-[#557665]">
+                        Turn {selectedQuestion.askedQuestions.length}
+                      </span>
+                    )}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {selectedQuestion.evaluationOutcome && (
@@ -605,6 +611,12 @@ export function ReplyResolutionPage({
                 <span className="font-medium text-[#343B38]">Why this matters:</span>{' '}
                 {selectedQuestion.whyItMatters}
               </p>
+              {selectedQuestion.nextAction && selectedQuestion.status !== 'Answered' && (
+                <p className="text-[#8C5A2B]">
+                  <span className="font-medium">Next action: </span>
+                  {selectedQuestion.nextAction}
+                </p>
+              )}
               {selectedQuestion.suggestedOptions.length > 0 && (
                 <p className="text-[#777A73]">
                   <span className="font-medium text-[#343B38]">Expected options:</span>{' '}
@@ -638,10 +650,27 @@ export function ReplyResolutionPage({
                   <span className="italic text-[#9B4E38]">No evidence</span>
                 )}
               </p>
-              {selectedReq.supportingContext && selectedReq.supportingContext.length > 0 && (
+              {selectedReq.supportingContext && selectedReq.supportingContext.length > 0 ? (
                 <p className="text-[#777A73]">
-                  <span className="font-medium text-[#343B38]">Context: </span>
+                  <span className="font-medium text-[#343B38]">Original client context: </span>
                   &ldquo;{selectedReq.supportingContext[0]}&rdquo;
+                </p>
+              ) : (
+                analysis.rawRequest.trim() && (
+                  <p className="text-[#777A73]">
+                    <span className="font-medium text-[#343B38]">Original client request: </span>
+                    &ldquo;
+                    {analysis.rawRequest.trim().length > 180
+                      ? `${analysis.rawRequest.trim().slice(0, 177)}...`
+                      : analysis.rawRequest.trim()}
+                    &rdquo;
+                  </p>
+                )
+              )}
+              {selectedReq.resolutionHistory && selectedReq.resolutionHistory.length > 0 && (
+                <p className="text-[#777A73]">
+                  <span className="font-medium text-[#343B38]">Previous client reply: </span>
+                  &ldquo;{selectedReq.resolutionHistory[0].replyText}&rdquo;
                 </p>
               )}
               {selectedReq.missingInformation && selectedReq.status !== 'Confirmed' && (
@@ -904,6 +933,26 @@ export function ReplyResolutionPage({
                             {replyEval.missing_aspects.join(', ')}
                           </span>
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Adaptive Next Follow-Up & Action */}
+                  {(replyEval.follow_up_question || replyEval.next_action) && (
+                    <div className="rounded-md border border-[#E5E2D9] bg-white px-3 py-2.5 space-y-1 text-xs">
+                      {replyEval.next_action && (
+                        <p className="text-[#777A73]">
+                          <span className="font-semibold text-[#343B38]">Next action: </span>
+                          {replyEval.next_action}
+                        </p>
+                      )}
+                      {replyEval.follow_up_question && !replyEval.scope_updated && (
+                        <p className="text-[#343B38]">
+                          <span className="font-semibold text-[#557665]">
+                            Next follow-up question:{' '}
+                          </span>
+                          {replyEval.follow_up_question}
+                        </p>
                       )}
                     </div>
                   )}

@@ -127,6 +127,8 @@ def serialize_clarification(q: ClarificationItem) -> Dict[str, Any]:
         "evaluation_issues": list(q.evaluation_issues),
         "evaluation_summary": q.evaluation_summary,
         "last_evaluated_at": q.last_evaluated_at,
+        "asked_questions": list(q.asked_questions),
+        "next_action": q.next_action,
     }
 
 
@@ -197,6 +199,8 @@ def session_to_frontend_analysis(session: AnalysisSession) -> Dict[str, Any]:
             "evaluationIssues": list(q.evaluation_issues),
             "evaluationSummary": q.evaluation_summary,
             "lastEvaluatedAt": q.last_evaluated_at,
+            "askedQuestions": list(q.asked_questions),
+            "nextAction": q.next_action,
         }
         for q in session.clarifications
     ]
@@ -494,6 +498,12 @@ def hydrate_session_from_payload(payload: Dict[str, Any], service: Any) -> Analy
                     last_evaluated_at=(
                         str(q["last_evaluated_at"])
                         if q.get("last_evaluated_at") is not None
+                        else None
+                    ),
+                    asked_questions=[str(x) for x in (q.get("asked_questions") or [])],
+                    next_action=(
+                        str(q["next_action"])
+                        if q.get("next_action") is not None
                         else None
                     ),
                 )

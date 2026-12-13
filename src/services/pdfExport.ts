@@ -5,16 +5,36 @@ import {
   ScopeAnalysis,
   StructuredProjectBrief,
 } from '../types/parallax';
+import {
+  loadRisksAndDependencies,
+  ProjectDependency,
+  ProjectRisk,
+} from '../utils/riskAndDependencies';
+
+import {
+  loadScopeChangeRequests,
+  ScopeChangeRequest,
+} from '../utils/scopeChangeRequests';
+import {
+  loadScopeRegister,
+  ProjectScopeRegister,
+} from '../utils/scopeRegister';
 
 export interface PdfExportOptions {
   includeChecklist?: boolean;
+  briefVersionLabel?: string;
+  generatedAt?: string;
+  risks?: ProjectRisk[];
+  dependencies?: ProjectDependency[];
+  scopeChangeRequests?: ScopeChangeRequest[];
+  scopeRegister?: ProjectScopeRegister;
 }
 
 const PAGE_WIDTH = 612;
 const PAGE_HEIGHT = 792;
 const MARGIN_X = 48;
-const MARGIN_TOP = 54;
-const MARGIN_BOTTOM = 52;
+const MARGIN_TOP = 56;
+const MARGIN_BOTTOM = 54;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
 
 type PdfFontKey = 'F1' | 'F2' | 'F3';
@@ -36,6 +56,13 @@ export function sanitizePdfText(input: string): string {
     .replace(/\u20AC/g, 'EUR ')
     .replace(/\u00A3/g, 'GBP ')
     .replace(/\u00A5/g, 'JPY ')
+    .replace(/[\u2713\u2714]/g, '[x]')
+    .replace(/[\u2717\u2718]/g, '[ ]')
+    .replace(/\u2122/g, '(TM)')
+    .replace(/\u00A9/g, '(c)')
+    .replace(/\u00AE/g, '(R)')
+    .replace(/\u00B0/g, ' deg')
+    .replace(/[\u200B\uFEFF]/g, '')
     .replace(/\u2264/g, '<=')
     .replace(/\u2265/g, '>=')
     .replace(/\u2248/g, '~')
@@ -58,11 +85,11 @@ function estimateCharWidth(ch: string, font: PdfFontKey, fontSize: number): numb
   if (font === 'F3') {
     return fontSize * 0.6;
   }
-  const factor = font === 'F2' ? 1.05 : 1.0;
+  const factor = font === 'F2' ? 1.06 : 1.0;
   if ('ilI.,;:|!\' '.includes(ch)) return fontSize * 0.28 * factor;
   if ('mwMW'.includes(ch)) return fontSize * 0.78 * factor;
   if (ch >= 'A' && ch <= 'Z') return fontSize * 0.64 * factor;
-  return fontSize * 0.51 * factor;
+  return fontSize * 0.52 * factor;
 }
 
 function estimateTextWidth(text: string, font: PdfFontKey, fontSize: number): number {
@@ -72,6 +99,24 @@ function estimateTextWidth(text: string, font: PdfFontKey, fontSize: number): nu
     w += estimateCharWidth(clean[i], font, fontSize);
   }
   return w;
+}
+
+function truncateToWidth(text: string, maxWidth: number, font: PdfFontKey, fontSize: number): string {
+  const clean = sanitizePdfText(text).trim();
+  if (!clean || estimateTextWidth(clean, font, fontSize) <= maxWidth) {
+    return clean;
+  }
+  const ellipsis = '...';
+  const targetWidth = Math.max(20, maxWidth - estimateTextWidth(ellipsis, font, fontSize));
+  let out = '';
+  for (let i = 0; i < clean.length; i += 1) {
+    const candidate = out + clean[i];
+    if (estimateTextWidth(candidate, font, fontSize) > targetWidth) {
+      break;
+    }
+    out = candidate;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
 }
 
 function wrapText(text: string, maxWidth: number, font: PdfFontKey, fontSize: number): string[] {
@@ -99,7 +144,6 @@ function wrapText(text: string, maxWidth: number, font: PdfFontKey, fontSize: nu
         if (estimateTextWidth(word, font, fontSize) <= maxWidth) {
           current = word;
         } else {
-          // Break exceptionally long unbroken tokens (e.g., long URLs) safely within bounds
           let chunk = '';
           for (const ch of word) {
             if (estimateTextWidth(chunk + ch, font, fontSize) > maxWidth && chunk) {
@@ -152,7 +196,6 @@ export function resolveStructuredBrief(analysis: ScopeAnalysis): StructuredProje
   if (!existing) {
     return fresh.structuredBrief!;
   }
-  // Always synchronize live overview, working assumptions, and deliverable checklist progress
   return {
     ...existing,
     project_title: analysis.title,
@@ -178,17 +221,31 @@ export function resolveStructuredBrief(analysis: ScopeAnalysis): StructuredProje
   };
 }
 
+interface TableColumnSpec {
+  title: string;
+  width: number;
+  font?: PdfFontKey;
+  color?: [number, number, number];
+}
+
 class PdfDocumentBuilder {
   private pages: string[][] = [[]];
+  private pageHasBody: boolean[] = [false];
   private cursorY = PAGE_HEIGHT - MARGIN_TOP;
   private titleHeader: string;
+  private footerLeftLabel: string;
 
-  constructor(titleHeader: string) {
+  constructor(titleHeader: string, footerLeftLabel = 'Confirmed-Only Scope Document') {
     this.titleHeader = sanitizePdfText(titleHeader);
+    this.footerLeftLabel = sanitizePdfText(footerLeftLabel);
   }
 
   private currentPage(): string[] {
     return this.pages[this.pages.length - 1];
+  }
+
+  private markBodyDrawn(): void {
+    this.pageHasBody[this.pageHasBody.length - 1] = true;
   }
 
   private ensureSpace(neededHeight: number): void {
@@ -199,9 +256,21 @@ class PdfDocumentBuilder {
 
   private newPage(): void {
     this.pages.push([]);
+    this.pageHasBody.push(false);
     this.cursorY = PAGE_HEIGHT - MARGIN_TOP;
-    // Subtle running header on continuation pages
-    this.drawText(MARGIN_X, PAGE_HEIGHT - 30, this.titleHeader, 'F1', 8.5, [0.46, 0.48, 0.45]);
+    const rightBrand = 'PARALLAX Brief';
+    const rightBrandWidth = estimateTextWidth(rightBrand, 'F2', 8.3);
+    const maxHeaderTitleWidth = CONTENT_WIDTH - rightBrandWidth - 18;
+    const safeHeader = truncateToWidth(this.titleHeader, maxHeaderTitleWidth, 'F1', 8.3);
+    this.drawText(MARGIN_X, PAGE_HEIGHT - 30, safeHeader, 'F1', 8.3, [0.46, 0.48, 0.45]);
+    this.drawText(
+      PAGE_WIDTH - MARGIN_X - rightBrandWidth,
+      PAGE_HEIGHT - 30,
+      rightBrand,
+      'F2',
+      8.3,
+      [0.333, 0.463, 0.396]
+    );
     this.drawLine(MARGIN_X, PAGE_HEIGHT - 36, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 36, [0.89, 0.88, 0.85], 0.6);
   }
 
@@ -211,7 +280,7 @@ class PdfDocumentBuilder {
     text: string,
     font: PdfFontKey,
     size: number,
-    rgb: [number, number, number] = [0.2, 0.23, 0.22]
+    rgb: [number, number, number] = [0.204, 0.231, 0.22]
   ): void {
     const escaped = escapePdfLiteral(text);
     this.currentPage().push(
@@ -252,54 +321,84 @@ class PdfDocumentBuilder {
     this.currentPage().push(ops.join(' '));
   }
 
-  addTitleBanner(projectTitle: string, clientName: string, generatedAt: string, metaLine: string): void {
-    const titleLines = wrapText(projectTitle, CONTENT_WIDTH - 24, 'F2', 18);
-    const boxHeight = 56 + titleLines.length * 22;
+  addTitleBanner(
+    projectTitle: string,
+    clientName: string,
+    generatedAt: string,
+    versionLabel: string,
+    metaLine: string
+  ): void {
+    const titleLines = wrapText(projectTitle, CONTENT_WIDTH - 28, 'F2', 17.5);
+    const clientLineText = `Client: ${sanitizePdfText(clientName)}   |   Generated: ${sanitizePdfText(generatedAt)}`;
+    const clientLines = wrapText(clientLineText, CONTENT_WIDTH - 28, 'F1', 9.4);
+    const metaLines = wrapText(metaLine, CONTENT_WIDTH - 28, 'F2', 8.8);
+    const boxHeight =
+      46 +
+      Math.max(1, titleLines.length) * 21 +
+      Math.max(1, clientLines.length) * 14 +
+      Math.max(1, metaLines.length) * 12.5 +
+      10;
     this.ensureSpace(boxHeight + 10);
+    this.markBodyDrawn();
 
     const boxBottom = this.cursorY - boxHeight;
     this.drawRectFill(MARGIN_X, boxBottom, CONTENT_WIDTH, boxHeight, [0.968, 0.961, 0.937], [0.89, 0.88, 0.85]);
 
-    let y = this.cursorY - 22;
-    this.drawText(MARGIN_X + 14, y, 'PROJECT SCOPE BRIEF', 'F2', 8.5, [0.333, 0.463, 0.396]);
-    y -= 20;
+    let y = this.cursorY - 20;
+    this.drawText(MARGIN_X + 14, y, 'PARALLAX  |  CLIENT PROJECT BRIEF', 'F2', 8.5, [0.333, 0.463, 0.396]);
+    const verText = `Brief Version: ${sanitizePdfText(versionLabel)}`;
+    const verX = PAGE_WIDTH - MARGIN_X - 14 - estimateTextWidth(verText, 'F2', 8.5);
+    this.drawText(verX, y, verText, 'F2', 8.5, [0.333, 0.463, 0.396]);
+
+    y -= 22;
     for (const line of titleLines) {
       this.drawText(MARGIN_X + 14, y, line, 'F2', 17, [0.204, 0.231, 0.22]);
       y -= 21;
     }
-    this.drawText(
-      MARGIN_X + 14,
-      y - 2,
-      `Client: ${sanitizePdfText(clientName)}   |   Generated: ${sanitizePdfText(generatedAt)}`,
-      'F1',
-      9.5,
-      [0.467, 0.478, 0.451]
-    );
-    this.drawText(MARGIN_X + 14, y - 16, metaLine, 'F2', 9, [0.333, 0.463, 0.396]);
-    this.cursorY = boxBottom - 16;
+    for (const cLine of clientLines) {
+      this.drawText(MARGIN_X + 14, y - 2, cLine, 'F1', 9.4, [0.467, 0.478, 0.451]);
+      y -= 14;
+    }
+    y -= 3;
+    for (const mLine of metaLines) {
+      this.drawText(MARGIN_X + 14, y, mLine, 'F2', 8.8, [0.333, 0.463, 0.396]);
+      y -= 12.5;
+    }
+    this.cursorY = boxBottom - 14;
   }
 
   addCategoryDivider(label: string, accentRgb: [number, number, number]): void {
-    this.ensureSpace(34);
+    // Keep divider paired with at least the first lines of content beneath it
+    this.ensureSpace(64);
+    this.markBodyDrawn();
     this.cursorY -= 6;
-    this.drawRectFill(MARGIN_X, this.cursorY - 20, CONTENT_WIDTH, 22, accentRgb);
-    this.drawText(MARGIN_X + 10, this.cursorY - 13, label, 'F2', 10, [0.204, 0.231, 0.22]);
+    this.drawRectFill(MARGIN_X, this.cursorY - 21, CONTENT_WIDTH, 22, accentRgb, [0.86, 0.85, 0.82]);
+    this.drawText(MARGIN_X + 10, this.cursorY - 14, label, 'F2', 9.8, [0.204, 0.231, 0.22]);
     this.cursorY -= 30;
   }
 
   addSectionHeading(title: string): void {
-    this.ensureSpace(26);
+    // Keep heading paired with content below to avoid orphaned headings at page bottoms
+    this.ensureSpace(48);
+    this.markBodyDrawn();
     this.cursorY -= 4;
-    this.drawText(MARGIN_X, this.cursorY - 11, title, 'F2', 11.5, [0.204, 0.231, 0.22]);
+    this.drawText(MARGIN_X, this.cursorY - 11, title, 'F2', 11.2, [0.204, 0.231, 0.22]);
     this.drawLine(MARGIN_X, this.cursorY - 16, PAGE_WIDTH - MARGIN_X, this.cursorY - 16, [0.89, 0.88, 0.85], 0.75);
     this.cursorY -= 24;
   }
 
-  addParagraph(text: string, font: PdfFontKey = 'F1', size = 10, color: [number, number, number] = [0.204, 0.231, 0.22], indent = 0): void {
+  addParagraph(
+    text: string,
+    font: PdfFontKey = 'F1',
+    size = 9.8,
+    color: [number, number, number] = [0.204, 0.231, 0.22],
+    indent = 0
+  ): void {
     const lines = wrapText(text, CONTENT_WIDTH - indent, font, size);
-    const lineHeight = size + 4.5;
+    const lineHeight = size + 4.4;
     for (const line of lines) {
       this.ensureSpace(lineHeight);
+      this.markBodyDrawn();
       if (line) {
         this.drawText(MARGIN_X + indent, this.cursorY - size, line, font, size, color);
       }
@@ -308,25 +407,96 @@ class PdfDocumentBuilder {
     this.cursorY -= 4;
   }
 
-  addBulletItem(title: string, detail?: string, badge?: string): void {
+  addBulletItem(title: string, detail?: string, badge?: string, quote?: string): void {
     const prefix = badge ? `[${badge}] ` : '- ';
     const fullHeader = `${prefix}${title}`;
-    const titleLines = wrapText(fullHeader, CONTENT_WIDTH - 14, 'F2', 9.8);
-    const detailLines = detail ? wrapText(detail, CONTENT_WIDTH - 22, 'F1', 9.3) : [];
-    const needed = titleLines.length * 13.5 + detailLines.length * 13 + 6;
-    this.ensureSpace(Math.min(needed, 80));
+    const titleLines = wrapText(fullHeader, CONTENT_WIDTH - 16, 'F2', 9.6);
+    const quoteLines = quote ? wrapText(`Evidence quote: "${quote}"`, CONTENT_WIDTH - 24, 'F3', 8.4) : [];
+    const detailLines = detail ? wrapText(detail, CONTENT_WIDTH - 24, 'F1', 9.1) : [];
+    const needed = titleLines.length * 13 + quoteLines.length * 11.5 + detailLines.length * 12.5 + 8;
+    this.ensureSpace(Math.min(needed, 95));
+    this.markBodyDrawn();
 
     for (let i = 0; i < titleLines.length; i += 1) {
       this.ensureSpace(14);
-      this.drawText(MARGIN_X + (i === 0 ? 4 : 14), this.cursorY - 9.8, titleLines[i], 'F2', 9.8, [0.204, 0.231, 0.22]);
-      this.cursorY -= 13.5;
+      this.markBodyDrawn();
+      this.drawText(MARGIN_X + (i === 0 ? 4 : 14), this.cursorY - 9.6, titleLines[i], 'F2', 9.6, [0.204, 0.231, 0.22]);
+      this.cursorY -= 13.2;
+    }
+    for (const qLine of quoteLines) {
+      this.ensureSpace(12);
+      this.markBodyDrawn();
+      this.drawText(MARGIN_X + 14, this.cursorY - 8.4, qLine, 'F3', 8.4, [0.25, 0.39, 0.32]);
+      this.cursorY -= 11.8;
     }
     for (const dLine of detailLines) {
       this.ensureSpace(13);
-      this.drawText(MARGIN_X + 14, this.cursorY - 9.3, dLine, 'F1', 9.3, [0.4, 0.42, 0.39]);
-      this.cursorY -= 12.8;
+      this.markBodyDrawn();
+      this.drawText(MARGIN_X + 14, this.cursorY - 9.1, dLine, 'F1', 9.1, [0.4, 0.42, 0.39]);
+      this.cursorY -= 12.4;
     }
-    this.cursorY -= 3.5;
+    this.cursorY -= 4;
+  }
+
+  addGenericTable(
+    columns: TableColumnSpec[],
+    rows: string[][],
+    headerBg: [number, number, number] = [0.91, 0.937, 0.91]
+  ): void {
+    if (rows.length === 0) return;
+
+    const drawHeader = () => {
+      this.ensureSpace(28);
+      this.drawRectFill(MARGIN_X, this.cursorY - 20, CONTENT_WIDTH, 20, headerBg, [0.8, 0.82, 0.79]);
+      let x = MARGIN_X;
+      for (const col of columns) {
+        this.drawText(x + 6, this.cursorY - 13, col.title, 'F2', 8.6, [0.204, 0.231, 0.22]);
+        x += col.width;
+      }
+      this.cursorY -= 21;
+    };
+
+    drawHeader();
+
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const row = rows[idx];
+      const wrappedCols = columns.map((col, cIdx) =>
+        wrapText(row[cIdx] || '', Math.max(24, col.width - 12), col.font || 'F1', 8.4)
+      );
+      const maxLines = Math.max(1, ...wrappedCols.map((lines) => lines.length));
+      const rowHeight = maxLines * 11.4 + 10;
+
+      if (this.cursorY - rowHeight < MARGIN_BOTTOM) {
+        this.newPage();
+        drawHeader();
+      }
+      this.markBodyDrawn();
+
+      const rowBottom = this.cursorY - rowHeight;
+      const bg: [number, number, number] = idx % 2 === 0 ? [1, 1, 1] : [0.98, 0.975, 0.96];
+      this.drawRectFill(MARGIN_X, rowBottom, CONTENT_WIDTH, rowHeight, bg, [0.89, 0.88, 0.85]);
+
+      let x = MARGIN_X;
+      for (let cIdx = 0; cIdx < columns.length; cIdx += 1) {
+        const col = columns[cIdx];
+        const lines = wrappedCols[cIdx];
+        for (let lIdx = 0; lIdx < lines.length; lIdx += 1) {
+          this.drawText(
+            x + 6,
+            this.cursorY - 12 - lIdx * 11.4,
+            lines[lIdx],
+            col.font || 'F1',
+            8.4,
+            col.color || [0.25, 0.28, 0.26]
+          );
+        }
+        x += col.width;
+      }
+
+      this.cursorY = rowBottom;
+    }
+
+    this.cursorY -= 10;
   }
 
   addDeliverableTable(
@@ -337,48 +507,49 @@ class PdfDocumentBuilder {
       status: DeliverableStatus;
     }>
   ): void {
-    const colNameW = 148;
-    const colReqW = 112;
-    const colStatusW = 74;
-    const colDescW = CONTENT_WIDTH - colNameW - colReqW - colStatusW - 24;
+    const colNameW = 144;
+    const colReqW = 108;
+    const colStatusW = 82;
+    const colDescW = CONTENT_WIDTH - colNameW - colReqW - colStatusW;
 
     const drawHeader = () => {
-      this.ensureSpace(26);
+      this.ensureSpace(28);
       this.drawRectFill(MARGIN_X, this.cursorY - 20, CONTENT_WIDTH, 20, [0.91, 0.937, 0.91], [0.725, 0.82, 0.76]);
       this.drawText(MARGIN_X + 6, this.cursorY - 13, 'Deliverable', 'F2', 8.8);
       this.drawText(MARGIN_X + colNameW + 6, this.cursorY - 13, 'Confirmed Req.', 'F2', 8.8);
       this.drawText(MARGIN_X + colNameW + colReqW + 6, this.cursorY - 13, 'Description / Scope', 'F2', 8.8);
       this.drawText(MARGIN_X + CONTENT_WIDTH - colStatusW + 4, this.cursorY - 13, 'Status', 'F2', 8.8);
-      this.cursorY -= 22;
+      this.cursorY -= 21;
     };
 
     drawHeader();
 
     for (let idx = 0; idx < deliverables.length; idx += 1) {
       const item = deliverables[idx];
-      const nameLines = wrapText(item.name, colNameW - 10, 'F2', 8.8);
-      const reqLines = wrapText(item.related_requirement, colReqW - 10, 'F1', 8.5);
-      const descLines = wrapText(item.description, colDescW - 6, 'F1', 8.5);
+      const nameLines = wrapText(item.name, colNameW - 12, 'F2', 8.6);
+      const reqLines = wrapText(item.related_requirement, colReqW - 12, 'F1', 8.4);
+      const descLines = wrapText(item.description, colDescW - 12, 'F1', 8.4);
       const maxLines = Math.max(nameLines.length, reqLines.length, descLines.length, 1);
-      const rowHeight = maxLines * 11.5 + 10;
+      const rowHeight = maxLines * 11.4 + 10;
 
       if (this.cursorY - rowHeight < MARGIN_BOTTOM) {
         this.newPage();
         drawHeader();
       }
+      this.markBodyDrawn();
 
       const rowBottom = this.cursorY - rowHeight;
       const bg: [number, number, number] = idx % 2 === 0 ? [1, 1, 1] : [0.98, 0.975, 0.96];
       this.drawRectFill(MARGIN_X, rowBottom, CONTENT_WIDTH, rowHeight, bg, [0.89, 0.88, 0.85]);
 
       for (let i = 0; i < nameLines.length; i += 1) {
-        this.drawText(MARGIN_X + 6, this.cursorY - 12 - i * 11.5, nameLines[i], 'F2', 8.8);
+        this.drawText(MARGIN_X + 6, this.cursorY - 12 - i * 11.4, nameLines[i], 'F2', 8.6);
       }
       for (let i = 0; i < reqLines.length; i += 1) {
-        this.drawText(MARGIN_X + colNameW + 6, this.cursorY - 12 - i * 11.5, reqLines[i], 'F1', 8.5, [0.35, 0.38, 0.36]);
+        this.drawText(MARGIN_X + colNameW + 6, this.cursorY - 12 - i * 11.4, reqLines[i], 'F1', 8.4, [0.35, 0.38, 0.36]);
       }
       for (let i = 0; i < descLines.length; i += 1) {
-        this.drawText(MARGIN_X + colNameW + colReqW + 6, this.cursorY - 12 - i * 11.5, descLines[i], 'F1', 8.5, [0.35, 0.38, 0.36]);
+        this.drawText(MARGIN_X + colNameW + colReqW + 6, this.cursorY - 12 - i * 11.4, descLines[i], 'F1', 8.4, [0.35, 0.38, 0.36]);
       }
 
       const statusColor: [number, number, number] =
@@ -392,7 +563,7 @@ class PdfDocumentBuilder {
         this.cursorY - 12,
         `[${item.status}]`,
         'F2',
-        8.6,
+        8.5,
         statusColor
       );
 
@@ -403,35 +574,29 @@ class PdfDocumentBuilder {
   }
 
   buildPdfBytes(): Uint8Array {
+    while (this.pages.length > 1 && !this.pageHasBody[this.pageHasBody.length - 1]) {
+      this.pages.pop();
+      this.pageHasBody.pop();
+    }
     const totalPages = this.pages.length;
 
-    // Add consistent footer with Page X of Y on every page
     for (let i = 0; i < totalPages; i += 1) {
       const pageStream = this.pages[i];
       const footerY = 28;
       pageStream.push(
         `q 0.890 0.880 0.850 RG 0.6 w ${MARGIN_X} 40 m ${PAGE_WIDTH - MARGIN_X} 40 l S Q`
       );
-      const leftFooter = escapePdfLiteral('Confirmed-Only Scope Document');
+      const leftFooter = escapePdfLiteral(this.footerLeftLabel);
       const rightFooter = escapePdfLiteral(`Page ${i + 1} of ${totalPages}`);
       pageStream.push(
-        `BT /F1 8.5 Tf 0.467 0.478 0.451 rg 1 0 0 1 ${MARGIN_X} ${footerY} Tm (${leftFooter}) Tj ET`
+        `BT /F1 8.3 Tf 0.467 0.478 0.451 rg 1 0 0 1 ${MARGIN_X} ${footerY} Tm (${leftFooter}) Tj ET`
       );
-      const rightX = PAGE_WIDTH - MARGIN_X - estimateTextWidth(`Page ${i + 1} of ${totalPages}`, 'F1', 8.5);
+      const rightX = PAGE_WIDTH - MARGIN_X - estimateTextWidth(`Page ${i + 1} of ${totalPages}`, 'F1', 8.3);
       pageStream.push(
-        `BT /F1 8.5 Tf 0.467 0.478 0.451 rg 1 0 0 1 ${rightX.toFixed(2)} ${footerY} Tm (${rightFooter}) Tj ET`
+        `BT /F1 8.3 Tf 0.467 0.478 0.451 rg 1 0 0 1 ${rightX.toFixed(2)} ${footerY} Tm (${rightFooter}) Tj ET`
       );
     }
 
-    // Object numbering:
-    // 1: Catalog
-    // 2: Pages
-    // 3: Font F1 (Helvetica)
-    // 4: Font F2 (Helvetica-Bold)
-    // 5: Font F3 (Courier)
-    // For each page i (0..totalPages-1):
-    //   pageObjId = 6 + i * 2
-    //   contentObjId = 7 + i * 2
     const objects: string[] = [];
     const pageObjectIds: number[] = [];
 
@@ -488,51 +653,79 @@ export function generateProjectBriefPdfBytes(
 ): Uint8Array {
   const includeChecklist = options.includeChecklist ?? true;
   const structured = resolveStructuredBrief(analysis);
-  const generatedLabel = new Date(
-    structured.generated_at || analysis.brief.lastUpdated || Date.now()
-  ).toLocaleDateString(undefined, {
+  const versionLabel = options.briefVersionLabel?.trim() || 'Current Draft';
+  const generatedTimestamp = options.generatedAt || structured.generated_at || analysis.brief.lastUpdated || Date.now();
+  const generatedLabel = new Date(generatedTimestamp).toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
 
-  const confirmedCount = structured.confirmed_requirements.length;
-  const clarifyCount =
-    structured.unclear_statements.length +
-    analysis.requirements.filter((r) => r.status === 'Missing').length;
-  const conflictCount = structured.conflicting_requirements.length;
-  const assumptionCount = structured.unsupported_assumptions.length;
+  const storedRiskDeps = loadRisksAndDependencies(analysis.id);
+  const risks = options.risks ?? storedRiskDeps.risks;
+  const dependencies = options.dependencies ?? storedRiskDeps.dependencies;
+  const storedRegister = loadScopeRegister(analysis.id);
+  const scopeRegister = options.scopeRegister ?? storedRegister;
+  const scopeChangeRequests = options.scopeChangeRequests ?? loadScopeChangeRequests(analysis.id);
 
-  const doc = new PdfDocumentBuilder(`${analysis.title} - Project Brief`);
+  const unclearReqs = analysis.requirements.filter((r) => r.status === 'Unclear');
+  const missingReqs = analysis.requirements.filter((r) => r.status === 'Missing');
+  const pendingQuestions = analysis.clarifications.filter(
+    (q) => q.status !== 'Answered' && q.status !== 'Deferred'
+  );
+  const workingAssumptions = analysis.brief.workingAssumptions.filter((a) => a.trim().length > 0);
+  const unsupportedAssumptions = structured.unsupported_assumptions.filter(
+    (u) => u.slot_id !== 'working_assumption'
+  );
+
+  const confirmedCount = structured.confirmed_requirements.length;
+  const unclearCount = unclearReqs.length;
+  const missingCount = missingReqs.length;
+  const assumptionCount = workingAssumptions.length + unsupportedAssumptions.length;
+  const conflictCount = structured.conflicting_requirements.length;
+
+  const doc = new PdfDocumentBuilder(
+    `${analysis.title} - Project Brief (${versionLabel})`,
+    `Confirmed-Only Scope Document  |  ${versionLabel}`
+  );
 
   doc.addTitleBanner(
     analysis.title,
     analysis.clientName,
     generatedLabel,
-    `Confirmed: ${confirmedCount}   |   Needs Clarification: ${clarifyCount}   |   Unsupported Assumptions: ${assumptionCount}   |   Conflicts: ${conflictCount}`
+    versionLabel,
+    `Confirmed: ${confirmedCount}   |   Unclear: ${unclearCount}   |   Missing: ${missingCount}   |   Assumptions: ${assumptionCount}   |   Conflicts: ${conflictCount}`
   );
 
-  // PART A: CONFIRMED INFORMATION
-  doc.addCategoryDivider('1. CONFIRMED INFORMATION (EVIDENCE-BACKED SCOPE ONLY)', [0.863, 0.91, 0.875]);
+  // 1. PROJECT OVERVIEW & CONFIRMED SCOPE
+  doc.addCategoryDivider('1. CONFIRMED SCOPE & VERIFIED REQUIREMENTS', [0.863, 0.91, 0.875]);
 
   doc.addSectionHeading('Project Overview');
   doc.addParagraph(structured.project_overview);
 
   if (structured.project_objectives.length > 0) {
-    doc.addSectionHeading('Project Objectives');
+    doc.addSectionHeading('Project Objectives (Confirmed)');
     for (const obj of structured.project_objectives) {
       doc.addBulletItem(obj);
     }
   }
 
-  doc.addSectionHeading('Confirmed Requirements & Verified Scope');
+  doc.addSectionHeading('Confirmed Requirements & Supporting Client Evidence');
   if (structured.confirmed_requirements.length === 0) {
-    doc.addParagraph('No requirements confirmed yet from verified client statements.');
+    doc.addParagraph(
+      'No requirements are confirmed yet from verified client statements. All open items remain outside confirmed scope until clarified.'
+    );
   } else {
     for (const req of structured.confirmed_requirements) {
+      const supportingNote =
+        req.supporting_context && req.supporting_context.length > 0
+          ? `Context: ${req.supporting_context.slice(0, 2).join(' | ')}`
+          : req.summary || undefined;
       doc.addBulletItem(
         `${req.requirement_name} [${req.category}]`,
-        `Verified evidence: ${req.exact_evidence}${req.summary ? ` - ${req.summary}` : ''}`
+        supportingNote,
+        'CONFIRMED',
+        req.exact_evidence
       );
     }
   }
@@ -540,14 +733,14 @@ export function generateProjectBriefPdfBytes(
   if (structured.functional_requirements.length > 0) {
     doc.addSectionHeading('Functional Requirements');
     for (const req of structured.functional_requirements) {
-      doc.addBulletItem(req.requirement_name, `Evidence: ${req.evidence} - ${req.details}`);
+      doc.addBulletItem(req.requirement_name, req.details, undefined, req.evidence);
     }
   }
 
   if (structured.non_functional_requirements.length > 0) {
     doc.addSectionHeading('Non-Functional Requirements');
     for (const req of structured.non_functional_requirements) {
-      doc.addBulletItem(req.requirement_name, `Evidence: ${req.evidence} - ${req.details}`);
+      doc.addBulletItem(req.requirement_name, req.details, undefined, req.evidence);
     }
   }
 
@@ -572,67 +765,99 @@ export function generateProjectBriefPdfBytes(
     }
   }
 
-  // PART B: DELIVERABLES CHECKLIST
-  if (includeChecklist) {
-    doc.addCategoryDivider('2. DELIVERABLES CHECKLIST (CONFIRMED SCOPE ONLY)', [0.91, 0.937, 0.91]);
+  // 2. DELIVERABLES & SCOPE CHECKLIST
+  if (includeChecklist && structured.deliverables.length > 0) {
+    doc.addCategoryDivider('2. DELIVERABLES & SCOPE CHECKLIST (CONFIRMED SCOPE ONLY)', [0.91, 0.937, 0.91]);
     const completedN = structured.deliverables.filter((d) => d.status === 'Completed').length;
     const inProgN = structured.deliverables.filter((d) => d.status === 'In Progress').length;
     const pendingN = structured.deliverables.filter((d) => d.status === 'Pending').length;
     doc.addParagraph(
-      `Completion Summary: ${completedN} Completed, ${inProgN} In Progress, ${pendingN} Pending (${structured.deliverables.length} total deliverables derived strictly from confirmed scope).`,
+      `Checklist Progress: ${completedN} Completed, ${inProgN} In Progress, ${pendingN} Pending (${structured.deliverables.length} total deliverables derived strictly from confirmed scope).`,
       'F2',
-      9.3,
+      9.2,
       [0.333, 0.463, 0.396]
     );
-    if (structured.deliverables.length === 0) {
-      doc.addParagraph('No confirmed deliverables generated yet.');
-    } else {
-      doc.addDeliverableTable(structured.deliverables);
+    doc.addDeliverableTable(structured.deliverables);
+  }
+
+  // 3. UNCLEAR REQUIREMENTS, MISSING INFORMATION & PENDING CLARIFICATIONS
+  const hasClarificationBlock =
+    unclearReqs.length > 0 || missingReqs.length > 0 || pendingQuestions.length > 0;
+
+  if (hasClarificationBlock) {
+    doc.addCategoryDivider(
+      '3. OPEN ITEMS REQUIRING CONFIRMATION (EXCLUDED FROM CONFIRMED SCOPE)',
+      [0.969, 0.937, 0.894]
+    );
+
+    if (unclearReqs.length > 0) {
+      doc.addSectionHeading('Unclear Requirements');
+      for (const req of unclearReqs) {
+        const currentQuote = req.evidence || undefined;
+        const details = req.missingInformation || req.explanation;
+        doc.addBulletItem(
+          `${req.name} [${req.category}]`,
+          details,
+          req.vagueTerm ? `UNCLEAR: "${req.vagueTerm}"` : 'UNCLEAR',
+          currentQuote
+        );
+      }
+    }
+
+    if (missingReqs.length > 0) {
+      doc.addSectionHeading('Missing Information');
+      for (const req of missingReqs) {
+        doc.addBulletItem(
+          `${req.name} [${req.category}]`,
+          req.missingInformation || req.explanation || 'No client statement found for this requirement.',
+          'MISSING'
+        );
+      }
+    }
+
+    if (pendingQuestions.length > 0) {
+      doc.addSectionHeading('Pending Clarification Questions');
+      doc.addGenericTable(
+        [
+          { title: 'Requirement', width: 120, font: 'F2' },
+          { title: 'Question for Client', width: 326, font: 'F1' },
+          { title: 'Status', width: 70, font: 'F2', color: [0.55, 0.35, 0.17] },
+        ],
+        pendingQuestions.map((q) => [q.requirementName, q.question, q.status]),
+        [0.969, 0.937, 0.894]
+      );
     }
   }
 
-  // PART C: INFORMATION NEEDING CLARIFICATION
-  doc.addCategoryDivider('3. INFORMATION NEEDING CLARIFICATION (NOT IN CONFIRMED SCOPE)', [0.969, 0.937, 0.894]);
-  if (structured.pending_clarification_points.length === 0 && structured.unclear_statements.length === 0) {
-    doc.addParagraph('All clarification points have been addressed.');
-  } else {
-    for (const q of structured.pending_clarification_points) {
-      doc.addBulletItem(
-        `${q.requirement_name}`,
-        `Question: ${q.question}${q.evaluation_summary ? ` | Status note: ${q.evaluation_summary}` : ''}`,
-        q.status
-      );
+  // 4. ASSUMPTIONS (STRICTLY SEPARATE SECTION)
+  if (workingAssumptions.length > 0 || unsupportedAssumptions.length > 0) {
+    doc.addCategoryDivider(
+      '4. ASSUMPTIONS & UNSUPPORTED INFERENCES (NOT CONFIRMED SCOPE)',
+      [0.969, 0.937, 0.894]
+    );
+
+    if (workingAssumptions.length > 0) {
+      doc.addSectionHeading('Working Assumptions');
+      for (const wa of workingAssumptions) {
+        doc.addBulletItem(wa, 'Tracked separately until client explicitly confirms.', 'ASSUMPTION');
+      }
     }
-    for (const u of structured.unclear_statements) {
-      if (!structured.pending_clarification_points.some((p) => p.slot_id === u.slot_id)) {
+
+    if (unsupportedAssumptions.length > 0) {
+      doc.addSectionHeading('Unsupported Inferences Flagged');
+      for (const item of unsupportedAssumptions) {
         doc.addBulletItem(
-          u.requirement_name,
-          `Current wording: ${u.original_statement} | Missing: ${u.missing_information}`,
-          'UNCLEAR'
+          `${item.requirement_name}: ${item.inferred_requirement}`,
+          item.reason_unsupported,
+          'UNSUPPORTED'
         );
       }
     }
   }
 
-  // PART D: UNSUPPORTED ASSUMPTIONS
-  doc.addCategoryDivider('4. UNSUPPORTED ASSUMPTIONS (EXCLUDED FROM FIXED DELIVERABLES)', [0.969, 0.937, 0.894]);
-  if (structured.unsupported_assumptions.length === 0) {
-    doc.addParagraph('No unsupported assumptions logged.');
-  } else {
-    for (const item of structured.unsupported_assumptions) {
-      doc.addBulletItem(
-        `${item.requirement_name}: ${item.inferred_requirement}`,
-        item.reason_unsupported,
-        'UNSUPPORTED'
-      );
-    }
-  }
-
-  // PART E: CONFLICTING INFORMATION
-  doc.addCategoryDivider('5. CONFLICTING INFORMATION (BLOCKED UNTIL RESOLVED)', [0.976, 0.925, 0.91]);
-  if (structured.conflicting_requirements.length === 0) {
-    doc.addParagraph('No conflicting client statements detected.');
-  } else {
+  // 5. CONFLICTING INFORMATION (ONLY WHEN PRESENT)
+  if (structured.conflicting_requirements.length > 0) {
+    doc.addCategoryDivider('5. CONFLICTING INFORMATION (BLOCKED UNTIL RESOLVED)', [0.976, 0.925, 0.91]);
     for (const c of structured.conflicting_requirements) {
       doc.addBulletItem(
         c.requirement_name,
@@ -642,12 +867,119 @@ export function generateProjectBriefPdfBytes(
     }
   }
 
-  // PART F: LIMITATIONS, EXCLUSIONS & IMPORTANT NOTES
+  // 6. RISKS & DEPENDENCIES (WHEN AVAILABLE)
+  if (risks.length > 0 || dependencies.length > 0) {
+    doc.addCategoryDivider('6. PROJECT RISKS & DEPENDENCIES', [0.945, 0.941, 0.925]);
+
+    if (risks.length > 0) {
+      doc.addSectionHeading(`Recorded Project Risks (${risks.length})`);
+      doc.addGenericTable(
+        [
+          { title: 'Risk & Mitigation', width: 226, font: 'F2' },
+          { title: 'Impact', width: 170, font: 'F1' },
+          { title: 'Priority', width: 60, font: 'F2', color: [0.608, 0.306, 0.22] },
+          { title: 'Status', width: 60, font: 'F2' },
+        ],
+        risks.map((r) => [
+          r.mitigation ? `${r.title} (Mitigation: ${r.mitigation})` : r.title,
+          r.impact || r.description,
+          r.priority,
+          r.status,
+        ]),
+        [0.976, 0.925, 0.91]
+      );
+    }
+
+    if (dependencies.length > 0) {
+      doc.addSectionHeading(`Recorded Project Dependencies (${dependencies.length})`);
+      doc.addGenericTable(
+        [
+          { title: 'Dependency', width: 256, font: 'F2' },
+          { title: 'Owner', width: 95, font: 'F1' },
+          { title: 'Due', width: 85, font: 'F1' },
+          { title: 'Status', width: 80, font: 'F2', color: [0.21, 0.38, 0.28] },
+        ],
+        dependencies.map((d) => [
+          d.description ? `${d.title} - ${d.description}` : d.title,
+          d.responsibleParty,
+          d.dueDate || 'Unscheduled',
+          d.status,
+        ]),
+        [0.91, 0.937, 0.91]
+      );
+    }
+  }
+
+  // 7. IN-SCOPE & OUT-OF-SCOPE REGISTER (WHEN POPULATED)
+  if (scopeRegister.inScope.length > 0 || scopeRegister.outOfScope.length > 0) {
+    doc.addCategoryDivider('7. IN-SCOPE & OUT-OF-SCOPE REGISTER', [0.91, 0.937, 0.91]);
+
+    if (scopeRegister.inScope.length > 0) {
+      doc.addSectionHeading(`In-Scope Items (${scopeRegister.inScope.length})`);
+      doc.addGenericTable(
+        [
+          { title: 'In-Scope Item & Notes', width: 306, font: 'F2' },
+          { title: 'Source', width: 130, font: 'F1' },
+          { title: 'Status', width: 80, font: 'F2', color: [0.21, 0.38, 0.28] },
+        ],
+        scopeRegister.inScope.map((item) => [
+          item.description ? `${item.title} - ${item.description}` : item.title,
+          item.sourceLabel,
+          item.status,
+        ]),
+        [0.91, 0.937, 0.91]
+      );
+    }
+
+    if (scopeRegister.outOfScope.length > 0) {
+      doc.addSectionHeading(`Out-of-Scope Exclusions (${scopeRegister.outOfScope.length})`);
+      doc.addGenericTable(
+        [
+          { title: 'Out-of-Scope Item', width: 186, font: 'F2' },
+          { title: 'Exclusion Reason / Boundary', width: 210, font: 'F1' },
+          { title: 'Source', width: 120, font: 'F2', color: [0.608, 0.306, 0.22] },
+        ],
+        scopeRegister.outOfScope.map((item) => [
+          item.title,
+          item.reason || item.explanation || 'Explicitly excluded from current delivery scope.',
+          item.sourceLabel,
+        ]),
+        [0.976, 0.925, 0.91]
+      );
+    }
+  }
+
+  // 8. SCOPE CHANGE REQUESTS (STRICTLY SEPARATE FROM ORIGINAL CONFIRMED SCOPE)
+  if (scopeChangeRequests.length > 0) {
+    doc.addCategoryDivider(
+      '8. SCOPE CHANGE REQUESTS (SEPARATE FROM ORIGINAL CONFIRMED SCOPE)',
+      [0.969, 0.937, 0.894]
+    );
+    doc.addSectionHeading(`Tracked Scope Change Requests (${scopeChangeRequests.length})`);
+    doc.addGenericTable(
+      [
+        { title: 'Change Request', width: 206, font: 'F2' },
+        { title: 'Reason & Impact', width: 230, font: 'F1' },
+        { title: 'Status', width: 80, font: 'F2', color: [0.55, 0.35, 0.17] },
+      ],
+      scopeChangeRequests.map((cr) => {
+        const detailParts = [
+          cr.description,
+          cr.reason ? `Reason: ${cr.reason}` : '',
+          cr.impact ? `Impact: ${cr.impact}` : '',
+        ].filter(Boolean);
+        return [cr.title, detailParts.join(' | ') || 'No impact details recorded.', cr.status];
+      }),
+      [0.969, 0.937, 0.894]
+    );
+  }
+
+  // 9. LIMITATIONS, EXCLUSIONS & SCOPE NOTES
   if (
     structured.project_limitations_and_exclusions.length > 0 ||
     structured.important_notes.length > 0
   ) {
-    doc.addSectionHeading('Limitations, Exclusions & Important Notes');
+    doc.addSectionHeading('Limitations, Exclusions & Verification Notes');
     for (const lim of structured.project_limitations_and_exclusions) {
       doc.addBulletItem(lim);
     }
@@ -694,12 +1026,21 @@ export function downloadProjectBriefPdf(
 
 export function buildExportableBriefMarkdown(
   analysis: ScopeAnalysis,
-  includeChecklist = true
+  includeChecklist = true,
+  options: PdfExportOptions = {}
 ): string {
   const structured = resolveStructuredBrief(analysis);
+  const versionLabel = options.briefVersionLabel?.trim() || 'Current Draft';
+  const storedRiskDeps = loadRisksAndDependencies(analysis.id);
+  const risks = options.risks ?? storedRiskDeps.risks;
+  const dependencies = options.dependencies ?? storedRiskDeps.dependencies;
+  const storedRegister = loadScopeRegister(analysis.id);
+  const scopeRegister = options.scopeRegister ?? storedRegister;
+  const scopeChangeRequests = options.scopeChangeRequests ?? loadScopeChangeRequests(analysis.id);
+
   const lines: string[] = [
     `# Project Brief: ${analysis.title}`,
-    `Client: ${analysis.clientName}`,
+    `Client: ${analysis.clientName} | Version: ${versionLabel}`,
     '',
     '## CONFIRMED INFORMATION',
     '### 1. Project Overview',
@@ -747,41 +1088,82 @@ export function buildExportableBriefMarkdown(
     lines.push('### Client Responsibilities', ...structured.client_responsibilities.map((c) => `- ${c}`), '');
   }
 
-  if (includeChecklist) {
+  if (includeChecklist && structured.deliverables.length > 0) {
     lines.push(
       '## DELIVERABLES CHECKLIST',
-      ...(structured.deliverables.length > 0
-        ? structured.deliverables.map(
-            (d) => `- [${d.status}] **${d.name}** (${d.related_requirement}): ${d.description}`
-          )
-        : ['- No deliverables confirmed yet.']),
+      ...structured.deliverables.map(
+        (d) => `- [${d.status}] **${d.name}** (${d.related_requirement}): ${d.description}`
+      ),
       ''
     );
   }
 
-  lines.push(
-    '## INFORMATION NEEDING CLARIFICATION',
-    ...(structured.pending_clarification_points.length > 0
-      ? structured.pending_clarification_points.map(
-          (q) => `- [${q.status}] **${q.requirement_name}**: ${q.question}`
-        )
-      : ['- No pending clarification points.']),
-    '',
-    '## UNSUPPORTED ASSUMPTIONS',
-    ...(structured.unsupported_assumptions.length > 0
-      ? structured.unsupported_assumptions.map(
-          (u) => `- **${u.requirement_name}**: ${u.inferred_requirement} — ${u.reason_unsupported}`
-        )
-      : ['- No unsupported assumptions logged.']),
-    '',
-    '## CONFLICTING INFORMATION',
-    ...(structured.conflicting_requirements.length > 0
-      ? structured.conflicting_requirements.map(
-          (c) => `- **${c.requirement_name}**: "${c.evidence_a}" vs "${c.evidence_b}" — ${c.explanation}`
-        )
-      : ['- No conflicting statements detected.']),
-    ''
-  );
+  if (structured.pending_clarification_points.length > 0) {
+    lines.push(
+      '## INFORMATION NEEDING CLARIFICATION',
+      ...structured.pending_clarification_points.map(
+        (q) => `- [${q.status}] **${q.requirement_name}**: ${q.question}`
+      ),
+      ''
+    );
+  }
+
+  if (analysis.brief.workingAssumptions.length > 0 || structured.unsupported_assumptions.length > 0) {
+    lines.push(
+      '## ASSUMPTIONS & UNSUPPORTED INFERENCES',
+      ...analysis.brief.workingAssumptions.map((wa) => `- [Working Assumption] ${wa}`),
+      ...structured.unsupported_assumptions
+        .filter((u) => u.slot_id !== 'working_assumption')
+        .map((u) => `- **${u.requirement_name}**: ${u.inferred_requirement} — ${u.reason_unsupported}`),
+      ''
+    );
+  }
+
+  if (structured.conflicting_requirements.length > 0) {
+    lines.push(
+      '## CONFLICTING INFORMATION',
+      ...structured.conflicting_requirements.map(
+        (c) => `- **${c.requirement_name}**: "${c.evidence_a}" vs "${c.evidence_b}" — ${c.explanation}`
+      ),
+      ''
+    );
+  }
+
+  if (risks.length > 0 || dependencies.length > 0) {
+    lines.push('## RISKS & DEPENDENCIES');
+    for (const r of risks) {
+      lines.push(`- [Risk: ${r.priority} / ${r.status}] **${r.title}** — Impact: ${r.impact}`);
+    }
+    for (const d of dependencies) {
+      lines.push(`- [Dependency: ${d.responsibleParty} / ${d.status}] **${d.title}**`);
+    }
+    lines.push('');
+  }
+
+  if (scopeRegister.inScope.length > 0 || scopeRegister.outOfScope.length > 0) {
+    lines.push('## SCOPE REGISTER (IN-SCOPE & OUT-OF-SCOPE)');
+    for (const item of scopeRegister.inScope) {
+      lines.push(
+        `- [In-Scope: ${item.status} | ${item.sourceLabel}] **${item.title}**${item.description ? ` — ${item.description}` : ''}`
+      );
+    }
+    for (const item of scopeRegister.outOfScope) {
+      lines.push(
+        `- [Out-of-Scope | ${item.sourceLabel}] **${item.title}** — ${item.reason || item.explanation || 'Excluded from delivery scope.'}`
+      );
+    }
+    lines.push('');
+  }
+
+  if (scopeChangeRequests.length > 0) {
+    lines.push('## SCOPE CHANGE REQUESTS (SEPARATE FROM ORIGINAL CONFIRMED SCOPE)');
+    for (const cr of scopeChangeRequests) {
+      lines.push(
+        `- [${cr.status}] **${cr.title}** — ${cr.description}${cr.impact ? ` (Impact: ${cr.impact})` : ''}`
+      );
+    }
+    lines.push('');
+  }
 
   if (structured.project_limitations_and_exclusions.length > 0 || structured.important_notes.length > 0) {
     lines.push(

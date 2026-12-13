@@ -4,7 +4,35 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List
+
+
+def _load_dotenv_if_present() -> None:
+    """Load key=value pairs from backend/.env or project-root .env without overriding os.environ."""
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = [repo_root / ".env", repo_root / "backend" / ".env"]
+    for env_path in candidates:
+        if not env_path.is_file():
+            continue
+        try:
+            content = env_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key:
+                continue
+            if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
 
 
 def _parse_csv(raw: str, default: List[str]) -> List[str]:
@@ -31,7 +59,12 @@ class Settings:
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_csv(
             os.getenv("CORS_ORIGINS", ""),
-            ["http://localhost:3000", "http://127.0.0.1:3000"],
+            [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            ],
         )
     )
     decision_slots_config_path: str = field(
@@ -47,4 +80,5 @@ class Settings:
 
 
 def get_settings() -> Settings:
+    _load_dotenv_if_present()
     return Settings()

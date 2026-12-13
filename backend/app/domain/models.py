@@ -186,6 +186,8 @@ class ClarificationItem:
     evaluation_issues: List[str] = field(default_factory=list)
     evaluation_summary: Optional[str] = None
     last_evaluated_at: Optional[str] = None
+    asked_questions: List[str] = field(default_factory=list)
+    next_action: Optional[str] = None
 
 
 @dataclass

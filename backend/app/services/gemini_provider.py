@@ -178,6 +178,7 @@ class GeminiProvider(AIProvider):
                 method="POST",
                 headers={
                     "Content-Type": "application/json",
+                    "User-Agent": "aistudio-build",
                     "x-goog-api-key": self._settings.gemini_api_key,
                 },
             )
@@ -602,12 +603,18 @@ class GeminiProvider(AIProvider):
         client_reply: str,
         slot: DecisionSlotDefinition,
         existing_spans: List[EvidenceSpan],
+        asked_questions: Optional[List[str]] = None,
     ) -> AIReplyEvaluationOutput:
         """Evaluate client_reply specifically against clarification_question with two-pass judging."""
         pass1_system = (
             "Evaluate whether client_reply answers the specific clarification_question for the target "
             "website decision slot, whether it adds verbatim evidence spans, whether it is complete or "
             "incomplete/vague/irrelevant, and whether it conflicts with existing_evidence. "
+            "IMPORTANT: Extract verbatim spans (character offsets into client_reply) and formulate each "
+            "candidate interpretation STRICTLY from client_reply alone so an independent verification pass "
+            "checking only client_reply can entail it; use existing_evidence only to check contradictions "
+            "and whether combined evidence completely answers clarification_question. "
+            "If further follow-up is needed, propose a follow_up_question that does not repeat asked_questions. "
             "Never invent quotes. Return JSON:\n"
             "{\n"
             '  "conflicts_with_original": boolean,\n'
@@ -616,6 +623,7 @@ class GeminiProvider(AIProvider):
             '  "is_complete": boolean,\n'
             '  "addressed_aspects": [string],\n'
             '  "missing_aspects": [string],\n'
+            '  "follow_up_question": string | null,\n'
             '  "spans": [{"span_id": string, "text": string, "start_offset": int, "end_offset": int}],\n'
             '  "candidates": [{"candidate_id": string, "interpretation": string, "entailed": boolean, "supporting_span_ids": [string], "is_assumption": boolean}]\n'
             "}"
@@ -625,6 +633,7 @@ class GeminiProvider(AIProvider):
                 "slot_id": slot.slot_id,
                 "requirement_name": slot.requirement_name,
                 "clarification_question": clarification_question,
+                "asked_questions": asked_questions or [],
                 "original_request": original_request,
                 "existing_evidence": [s.text for s in existing_spans],
                 "client_reply": client_reply,
@@ -727,6 +736,12 @@ class GeminiProvider(AIProvider):
             if pass1_data.get("contradiction_reason")
             else None
         )
+        raw_follow_up = pass1_data.get("follow_up_question")
+        follow_up_question = (
+            str(raw_follow_up).strip()
+            if isinstance(raw_follow_up, str) and raw_follow_up.strip()
+            else None
+        )
 
         return AIReplyEvaluationOutput(
             provider_name=self.name,
@@ -747,4 +762,5 @@ class GeminiProvider(AIProvider):
             ai_addressed_aspects=addressed,
             ai_missing_aspects=missing,
             ai_contradiction_reason=contradiction_reason,
+            ai_follow_up_question=follow_up_question,
         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import threading
 import uuid
 from collections import OrderedDict
@@ -355,6 +356,36 @@ class AnalysisService:
             if note not in updated_assumptions:
                 updated_assumptions.append(note)
 
+        asked_history: List[str] = []
+        if target_question:
+            for item in target_question.asked_questions or []:
+                if item and item not in asked_history:
+                    asked_history.append(item)
+            if target_question.question and target_question.question not in asked_history:
+                asked_history.append(target_question.question)
+        if effective_question_text and effective_question_text not in asked_history:
+            asked_history.append(effective_question_text)
+        for rep in session.client_replies:
+            qt = rep.get("question_text")
+            if rep.get("slot_id") == slot_id and isinstance(qt, str) and qt and qt not in asked_history:
+                asked_history.append(qt)
+
+        prior_context_texts: List[str] = [
+            sp.text
+            for sp in target_slot.verified_spans
+            if not any(vt.phrase.lower() == sp.text.lower() for vt in target_slot.vague_terms)
+        ]
+        for rep in session.client_replies:
+            if (
+                rep.get("slot_id") == slot_id
+                and rep.get("evaluation_outcome") not in ("unanswered",)
+                and "contradictory" not in (rep.get("detected_issues") or [])
+                and "vague" not in (rep.get("detected_issues") or [])
+                and isinstance(rep.get("client_reply"), str)
+                and rep["client_reply"].strip()
+            ):
+                prior_context_texts.append(rep["client_reply"].strip())
+
         # If only a working assumption was provided with an empty reply, do NOT modify slot status!
         if not client_reply.strip():
             eval_details = evaluate_reply_against_question(
@@ -369,6 +400,8 @@ class AnalysisService:
                 conflicts_with_original=False,
                 resulting_slot_status=target_slot.status,
                 ai_fallback_mode=session.ai_fallback_mode,
+                prior_context_texts=prior_context_texts,
+                asked_questions=asked_history,
             )
             eval_dict = eval_details.to_dict()
             scope_validation = build_scope_validation_report(
@@ -410,13 +443,17 @@ class AnalysisService:
                 if evaluation_mode == "interactive" and hasattr(
                     self._ai_provider, "evaluate_clarification_reply"
                 ):
-                    reply_eval = self._ai_provider.evaluate_clarification_reply(  # type: ignore[attr-defined]
-                        original_request=session.original_request,
-                        clarification_question=effective_question_text,
-                        client_reply=client_reply,
-                        slot=slot_def,
-                        existing_spans=target_slot.verified_spans,
-                    )
+                    eval_fn = self._ai_provider.evaluate_clarification_reply  # type: ignore[attr-defined]
+                    eval_kwargs: Dict[str, object] = {
+                        "original_request": session.original_request,
+                        "clarification_question": effective_question_text,
+                        "client_reply": client_reply,
+                        "slot": slot_def,
+                        "existing_spans": target_slot.verified_spans,
+                    }
+                    if "asked_questions" in inspect.signature(eval_fn).parameters:
+                        eval_kwargs["asked_questions"] = asked_history
+                    reply_eval = eval_fn(**eval_kwargs)
                 else:
                     reply_eval = self._ai_provider.evaluate_reply(
                         original_request=session.original_request,
@@ -550,6 +587,9 @@ class AnalysisService:
             ai_addressed_aspects=reply_eval.ai_addressed_aspects,
             ai_missing_aspects=reply_eval.ai_missing_aspects,
             ai_contradiction_reason=effective_contradiction_reason,
+            prior_context_texts=prior_context_texts,
+            asked_questions=asked_history,
+            ai_follow_up_question=getattr(reply_eval, "ai_follow_up_question", None),
         )
 
         if evaluation_mode == "interactive" and not eval_details.scope_updated:
@@ -569,6 +609,16 @@ class AnalysisService:
             relative_effort=target_slot.relative_effort_score,
         )
 
+        next_slot_question = (
+            None
+            if status == RequirementStatus.CONFIRMED
+            else (
+                eval_details.follow_up_question
+                if (evaluation_mode == "interactive" and not eval_details.scope_updated and eval_details.follow_up_question)
+                else slot_def.clarification_question
+            )
+        )
+
         raw_updated_slot = EvaluatedDecisionSlot(
             slot_id=target_slot.slot_id,
             requirement_name=target_slot.requirement_name,
@@ -586,9 +636,7 @@ class AnalysisService:
             scope_impact_score=target_slot.scope_impact_score,
             relative_effort_score=target_slot.relative_effort_score,
             priority_score=priority,
-            clarification_question=(
-                None if status == RequirementStatus.CONFIRMED else slot_def.clarification_question
-            ),
+            clarification_question=next_slot_question,
             why_it_matters=target_slot.why_it_matters,
             suggested_options=list(target_slot.suggested_options),
         )
@@ -605,8 +653,7 @@ class AnalysisService:
             updated_slot if s.slot_id == slot_id else s for s in session.slots
         ]
 
-        # In interactive evaluation mode, update status only based on actual evaluation outcome
-        # (unanswered/unclear/partial remain open/pending for further clarification).
+        # In interactive evaluation mode, update status and adaptive follow-up question based on actual evaluation outcome.
         # In legacy mode, preserve existing behavior where any non-empty reply sets ANSWERED.
         updated_clarifications_input: List[ClarificationItem] = []
         for q in session.clarifications:
@@ -620,12 +667,22 @@ class AnalysisService:
                     if evaluation_mode == "interactive"
                     else QuestionWorkflowStatus.ANSWERED
                 )
+                next_q_text = (
+                    eval_details.follow_up_question
+                    if (
+                        evaluation_mode == "interactive"
+                        and not eval_details.scope_updated
+                        and eval_details.follow_up_question
+                    )
+                    else q.question
+                )
+                next_asked = list(dict.fromkeys([*asked_history, next_q_text]))
                 updated_clarifications_input.append(
                     ClarificationItem(
                         question_id=q.question_id,
                         slot_id=q.slot_id,
                         requirement_name=q.requirement_name,
-                        question=q.question,
+                        question=next_q_text,
                         why_it_matters=q.why_it_matters,
                         suggested_options=list(q.suggested_options),
                         workflow_status=next_workflow_status,
@@ -634,6 +691,8 @@ class AnalysisService:
                         evaluation_issues=[i.value for i in eval_details.detected_issues],
                         evaluation_summary=eval_details.summary,
                         last_evaluated_at=eval_details.evaluated_at,
+                        asked_questions=next_asked,
+                        next_action=eval_details.next_action,
                     )
                 )
             else:
@@ -666,6 +725,8 @@ class AnalysisService:
                 else QuestionWorkflowStatus.ANSWERED.value,
                 "scope_updated": eval_details.scope_updated,
                 "summary": eval_details.summary,
+                "follow_up_question": eval_details.follow_up_question,
+                "next_action": eval_details.next_action,
                 "timestamp": now,
             }
         ]

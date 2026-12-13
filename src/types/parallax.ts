@@ -47,6 +47,8 @@ export interface ReplyEvaluationDetails {
   scope_updated: boolean;
   summary: string;
   evaluated_at: string;
+  follow_up_question?: string | null;
+  next_action?: string | null;
 }
 
 export interface ResolutionRecord {
@@ -64,6 +66,8 @@ export interface ResolutionRecord {
   issueDetails?: string[];
   clarificationStatusAfter?: ClarificationStatus;
   scopeUpdated?: boolean;
+  followUpQuestion?: string | null;
+  nextAction?: string | null;
 }
 
 export interface ConflictDetails {
@@ -163,6 +167,8 @@ export interface ClarificationQuestion {
   evaluationIssues?: ReplyIssueType[];
   evaluationSummary?: string | null;
   lastEvaluatedAt?: string | null;
+  askedQuestions?: string[];
+  nextAction?: string | null;
 }
 
 export type DeliverableStatus = 'Pending' | 'In Progress' | 'Completed';
