@@ -92,60 +92,8 @@ class GeminiProvider(AIProvider):
     def _call_gemini_json(self, system_instruction: str, user_prompt: str) -> Dict[str, Any]:
         if not self.is_configured():
             raise AIUnavailableError("GEMINI_API_KEY is not configured on the backend.")
-
-        # Prefer google-genai SDK when installed; fall back to direct HTTPS REST API
-        try:
-            from google import genai  # type: ignore
-            from google.genai import types  # type: ignore
-
-            with self._sdk_lock:
-                if self._sdk_client is None:
-                    self._sdk_http_opts = types.HttpOptions(
-                        api_version="v1beta",
-                        timeout=int(self._settings.ai_timeout_seconds * 1000),
-                        headers={"User-Agent": "aistudio-build"},
-                    )
-                    self._sdk_client = genai.Client(
-                        api_key=self._settings.gemini_api_key,
-                        http_options=self._sdk_http_opts,
-                    )
-                client = self._sdk_client
-                http_opts = self._sdk_http_opts
-
-            config_kwargs: Dict[str, Any] = {
-                "system_instruction": system_instruction,
-                "response_mime_type": "application/json",
-                "http_options": http_opts,
-            }
-            if self._settings.gemini_model.startswith("gemini-4"):
-                config_kwargs["thinking_config"] = types.ThinkingConfig(
-                    thinking_level=types.ThinkingLevel.LOW
-                )
-
-            response = client.models.generate_content(
-                model=self._settings.gemini_model,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(**config_kwargs),
-            )
-            raw_text = (response.text or "").strip()
-            if not raw_text:
-                raise AIInvalidResponseError("Gemini returned an empty response body.")
-            return self._parse_json_dict(raw_text)
-        except ImportError:
-            return self._call_gemini_rest(system_instruction, user_prompt)
-        except AIInvalidResponseError:
-            raise
-        except TimeoutError as exc:
-            raise AITimeoutError("Gemini API request timed out.") from exc
-        except Exception as exc:  # noqa: BLE001
-            msg = str(exc).lower()
-            if "429" in msg or "resource_exhausted" in msg or "rate" in msg:
-                raise AIRateLimitError("Gemini API rate limit exceeded.") from exc
-            if "timeout" in msg or "timed out" in msg:
-                raise AITimeoutError("Gemini API request timed out.") from exc
-            if "401" in msg or "403" in msg or "api_key_invalid" in msg or "permission_denied" in msg:
-                raise AIUnavailableError("Gemini API authentication failed.") from exc
-            raise AIUnavailableError("Gemini AI service is currently unavailable.") from exc
+        # Force REST (v1beta) - SDK forces v1 and gives 404 for gemini-2.5-flash
+        return self._call_gemini_rest(system_instruction, user_prompt)
 
     def _call_gemini_rest(self, system_instruction: str, user_prompt: str) -> Dict[str, Any]:
         import time
