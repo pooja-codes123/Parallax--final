@@ -370,6 +370,34 @@ export interface BriefResponse {
   scope_validation?: ScopeValidationReport;
 }
 
+export interface DemoAuthStatus {
+  demo_auth_configured: boolean;
+  credential_login_enabled: boolean;
+  allow_public_demo_session: boolean;
+  session_ttl_seconds: number;
+  rate_limit_max: number;
+  rate_limit_window_seconds: number;
+}
+
+export interface DemoSessionInfo {
+  sub: string;
+  email: string;
+  role: string;
+  is_admin: boolean;
+  permissions: string[];
+  auth_mode: 'credentialed' | 'temporary_session';
+  iat: number;
+  exp: number;
+}
+
+export interface DemoAuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  expires_at: number;
+  session: DemoSessionInfo;
+}
+
 export function calculatePriority(
   req: Pick<RequirementItem, 'ambiguity' | 'scopeImpact' | 'relativeEffort'>
 ): number {

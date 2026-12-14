@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes.analyze import router as analyze_router
+from app.api.routes.auth import router as auth_router
 from app.api.routes.brief import router as brief_router
 from app.api.routes.health import router as health_router
 from app.api.routes.resolve import router as resolve_router
@@ -18,6 +19,7 @@ load_dotenv()
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    explicit_origins = [origin for origin in settings.cors_origins if origin != "*"]
 
     app = FastAPI(
         title="PARALLAX Scope Intelligence API",
@@ -36,6 +38,20 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "Authorization"],
     )
 
+    @app.middleware("http")
+    async def restrict_auth_cors_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/auth/"):
+            response.headers["Cache-Control"] = "no-store"
+            if response.headers.get("access-control-allow-origin") == "*":
+                origin = request.headers.get("origin", "")
+                if origin and origin in explicit_origins:
+                    response.headers["access-control-allow-origin"] = origin
+                else:
+                    del response.headers["access-control-allow-origin"]
+                response.headers["Vary"] = "Origin"
+        return response
+
     @app.exception_handler(Exception)
     async def safe_unhandled_exception_handler(
         request: Request, exc: Exception
@@ -51,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(analyze_router)
     app.include_router(resolve_router)
     app.include_router(brief_router)
+    app.include_router(auth_router)
 
     return app
 

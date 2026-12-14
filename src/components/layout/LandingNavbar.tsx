@@ -1,12 +1,20 @@
-import { Menu, X } from 'lucide-react';
+import { Lock, LogOut, Menu, X } from 'lucide-react';
 import { useState } from 'react';
-import { PageId } from '../../types/parallax';
+import { DemoSessionInfo, PageId } from '../../types/parallax';
 
 interface LandingNavbarProps {
   onNavigate: (page: PageId) => void;
+  demoSession?: DemoSessionInfo | null;
+  onOpenDemoLogin?: () => void;
+  onLogoutDemo?: () => void;
 }
 
-export function LandingNavbar({ onNavigate }: LandingNavbarProps) {
+export function LandingNavbar({
+  onNavigate,
+  demoSession,
+  onOpenDemoLogin,
+  onLogoutDemo,
+}: LandingNavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const scrollToSection = (id: string) => {
@@ -61,8 +69,30 @@ export function LandingNavbar({ onNavigate }: LandingNavbarProps) {
           </button>
         </nav>
 
-        {/* Zone 3: 1 primary CTA button */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Demo Account + Primary CTA button */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {demoSession ? (
+            <button
+              type="button"
+              onClick={onLogoutDemo}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#B9D1C2] bg-[#DCE8DF]/60 px-3 py-2 text-xs font-medium text-[#365445] hover:bg-[#DCE8DF] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              title={`Signed in as ${demoSession.email}`}
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Demo Active · Sign Out</span>
+            </button>
+          ) : (
+            onOpenDemoLogin && (
+              <button
+                type="button"
+                onClick={onOpenDemoLogin}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#E5E2D9] bg-white px-3 py-2 text-xs font-medium text-[#343B38] hover:border-[#557665]/40 hover:bg-[#E8EEE8]/70 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <Lock className="h-3.5 w-3.5 text-[#557665] shrink-0" aria-hidden="true" />
+                <span>Demo Account</span>
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={() => onNavigate('new-analysis')}
@@ -117,6 +147,33 @@ export function LandingNavbar({ onNavigate }: LandingNavbarProps) {
             >
               Open Workspace
             </button>
+            {demoSession ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onLogoutDemo?.();
+                }}
+                className="flex min-h-[44px] items-center gap-2 rounded-lg border border-[#B9D1C2] bg-[#DCE8DF]/60 px-3 text-left text-sm font-medium text-[#365445]"
+              >
+                <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Sign Out Demo Account</span>
+              </button>
+            ) : (
+              onOpenDemoLogin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenDemoLogin();
+                  }}
+                  className="flex min-h-[44px] items-center gap-2 rounded-lg border border-[#E5E2D9] px-3 text-left text-sm font-medium text-[#343B38] hover:bg-[#F7F5EF]"
+                >
+                  <Lock className="h-4 w-4 text-[#557665] shrink-0" aria-hidden="true" />
+                  <span>Demo Account Sign In</span>
+                </button>
+              )
+            )}
             <button
               type="button"
               onClick={() => {

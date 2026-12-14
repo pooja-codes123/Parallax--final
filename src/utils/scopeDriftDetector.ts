@@ -1,4 +1,11 @@
 import { RequirementItem, ScopeAnalysis } from '../types/parallax';
+import {
+  isBrowserLocalStorage,
+  isDemoAnalysisId,
+  isDemoAuthSessionActive,
+  resolveDefaultStorage,
+  resolveSafeStorageForWrite,
+} from './storageIsolation';
 
 export type DriftClassification =
   | 'NEW'
@@ -63,12 +70,8 @@ const VALID_CLASSIFICATIONS = new Set<DriftClassification>([
 
 const VALID_REVIEW_STATUSES = new Set<DriftReviewStatus>(['Pending', 'Accepted', 'Rejected']);
 
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+function getDefaultStorage(analysisId?: string): Storage | null {
+  return resolveDefaultStorage(analysisId);
 }
 
 function readAllSnapshots(storage: Storage | null): StoredDriftMap {
@@ -125,12 +128,16 @@ function sanitizeDriftItem(raw: unknown, fallbackAnalysisId: string): ScopeDrift
 
 export function loadScopeDriftSnapshot(
   analysisId: string,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): ScopeDriftSnapshot {
   if (!analysisId || analysisId === 'interactive-demo-sample') {
     return { ...EMPTY_SNAPSHOT, items: [] };
   }
-  const all = readAllSnapshots(storage);
+  const safeStorage =
+    (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId)) && isBrowserLocalStorage(storage)
+      ? resolveSafeStorageForWrite(analysisId, storage)
+      : storage;
+  const all = readAllSnapshots(safeStorage);
   const entry = all[analysisId];
   if (!entry || typeof entry !== 'object') {
     return { ...EMPTY_SNAPSHOT, items: [] };
@@ -153,15 +160,17 @@ export function loadScopeDriftSnapshot(
 export function saveScopeDriftSnapshot(
   analysisId: string,
   snapshot: ScopeDriftSnapshot,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): void {
-  if (!analysisId || analysisId === 'interactive-demo-sample' || !storage) {
+  if (!analysisId || analysisId === 'interactive-demo-sample') {
     return;
   }
+  const targetStorage = resolveSafeStorageForWrite(analysisId, storage);
+  if (!targetStorage) return;
   try {
-    const all = readAllSnapshots(storage);
+    const all = readAllSnapshots(targetStorage);
     all[analysisId] = snapshot;
-    storage.setItem(SCOPE_DRIFT_STORAGE_KEY, JSON.stringify(all));
+    targetStorage.setItem(SCOPE_DRIFT_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Ignore storage quota or private browsing errors gracefully
   }

@@ -8,6 +8,13 @@ import {
   ScopeAnalysis,
 } from '../types/parallax';
 import { buildBriefFromAnalysis, buildScopeValidationReportDemo } from '../services/demoAnalyzer';
+import {
+  isBrowserLocalStorage,
+  isDemoAnalysisId,
+  isDemoAuthSessionActive,
+  resolveDefaultStorage,
+  resolveSafeStorageForWrite,
+} from './storageIsolation';
 
 export const BRIEF_VERSIONS_STORAGE_KEY = 'parallax_brief_versions_v1';
 export const MAX_VERSION_NOTE_LENGTH = 160;
@@ -123,12 +130,8 @@ export interface BriefVersionComparison {
 
 type StoredVersionMap = Record<string, BriefVersionRecord[]>;
 
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+function getDefaultStorage(analysisId?: string): Storage | null {
+  return resolveDefaultStorage(analysisId);
 }
 
 function isRequirementStatus(val: unknown): val is RequirementStatus {
@@ -450,12 +453,16 @@ function readAllStoredVersions(storage: Storage | null): StoredVersionMap {
 
 export function loadBriefVersions(
   analysisId: string,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): BriefVersionRecord[] {
   if (!analysisId || analysisId === 'interactive-demo-sample') {
     return [];
   }
-  const all = readAllStoredVersions(storage);
+  const safeStorage =
+    (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId)) && isBrowserLocalStorage(storage)
+      ? resolveSafeStorageForWrite(analysisId, storage)
+      : storage;
+  const all = readAllStoredVersions(safeStorage);
   const rawList = all[analysisId];
   if (!Array.isArray(rawList)) return [];
 
@@ -468,7 +475,7 @@ export function loadBriefVersions(
 export function saveBriefVersion(
   analysis: ScopeAnalysis,
   note?: string,
-  storage: Storage | null = getDefaultStorage(),
+  storage: Storage | null = getDefaultStorage(analysis?.id),
   inMemoryVersions?: BriefVersionRecord[]
 ): SaveBriefVersionResult {
   if (!analysis || !analysis.id) {
@@ -522,7 +529,8 @@ export function saveBriefVersion(
     };
   }
 
-  if (!storage) {
+  const targetStorage = resolveSafeStorageForWrite(analysis.id, storage);
+  if (!targetStorage) {
     return {
       status: 'storage_error',
       versions: existing,
@@ -531,9 +539,9 @@ export function saveBriefVersion(
   }
 
   try {
-    const all = readAllStoredVersions(storage);
+    const all = readAllStoredVersions(targetStorage);
     all[analysis.id] = nextList;
-    storage.setItem(BRIEF_VERSIONS_STORAGE_KEY, JSON.stringify(all));
+    targetStorage.setItem(BRIEF_VERSIONS_STORAGE_KEY, JSON.stringify(all));
     return {
       status: 'created',
       version: created,
@@ -555,7 +563,7 @@ export function saveBriefVersion(
 export function deleteBriefVersion(
   analysisId: string,
   versionId: string,
-  storage: Storage | null = getDefaultStorage(),
+  storage: Storage | null = getDefaultStorage(analysisId),
   inMemoryVersions?: BriefVersionRecord[]
 ): { versions: BriefVersionRecord[]; error?: string } {
   if (analysisId === 'interactive-demo-sample') {
@@ -563,15 +571,16 @@ export function deleteBriefVersion(
       versions: (inMemoryVersions || []).filter((v) => v.id !== versionId),
     };
   }
-  const existing = loadBriefVersions(analysisId, storage);
+  const targetStorage = resolveSafeStorageForWrite(analysisId, storage);
+  const existing = loadBriefVersions(analysisId, targetStorage);
   const next = existing.filter((v) => v.id !== versionId);
-  if (!storage) {
+  if (!targetStorage) {
     return { versions: existing, error: 'Browser storage unavailable.' };
   }
   try {
-    const all = readAllStoredVersions(storage);
+    const all = readAllStoredVersions(targetStorage);
     all[analysisId] = next;
-    storage.setItem(BRIEF_VERSIONS_STORAGE_KEY, JSON.stringify(all));
+    targetStorage.setItem(BRIEF_VERSIONS_STORAGE_KEY, JSON.stringify(all));
     return { versions: next };
   } catch {
     return {

@@ -1687,5 +1687,277 @@ class TestAdvancedClarificationIntelligence(unittest.TestCase):
             self.assertGreaterEqual(len(seen_asked[1]), 2)
 
 
+class TestDemoAuthenticationAndRateLimiting(unittest.TestCase):
+    def setUp(self) -> None:
+        from app.core.demo_auth import clear_revoked_tokens, get_auth_rate_limiter
+
+        clear_revoked_tokens()
+        get_auth_rate_limiter().reset()
+
+    @staticmethod
+    def _make_scrypt_hash(password: str, salt_hex: str = "101112131415161718191a1b1c1d1e1f") -> str:
+        import hashlib
+
+        salt = bytes.fromhex(salt_hex)
+        derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+        return f"scrypt${salt_hex}${derived.hex()}"
+
+    def test_sliding_window_rate_limiter_bounds_and_resets(self):
+        from app.core.rate_limit import SlidingWindowRateLimiter
+
+        now = [100.0]
+        limiter = SlidingWindowRateLimiter(clock=lambda: now[0], max_buckets=64)
+
+        allowed1, _ = limiter.check_and_consume("ip:1", limit=2, window_seconds=30)
+        allowed2, _ = limiter.check_and_consume("ip:1", limit=2, window_seconds=30)
+        allowed3, retry_after = limiter.check_and_consume("ip:1", limit=2, window_seconds=30)
+        self.assertTrue(allowed1)
+        self.assertTrue(allowed2)
+        self.assertFalse(allowed3)
+        self.assertGreaterEqual(retry_after, 1)
+
+        # Separate key succeeds cleanly; original key unlocks after window expires
+        allowed_other, _ = limiter.check_and_consume("ip:2", limit=2, window_seconds=30)
+        self.assertTrue(allowed_other)
+        now[0] += 31.0
+        allowed4, _ = limiter.check_and_consume("ip:1", limit=2, window_seconds=30)
+        self.assertTrue(allowed4)
+
+    def test_fail_closed_signing_key_and_scrypt_verification(self):
+        from app.core.demo_auth import (
+            DemoAuthError,
+            issue_demo_token,
+            verify_demo_credentials,
+            verify_demo_token,
+        )
+
+        missing_settings = Settings(
+            demo_auth_signing_key="",
+            demo_account_email="judge@parallax.example",
+            demo_account_password_hash=self._make_scrypt_hash("JudgePass!2026"),
+        )
+        self.assertFalse(missing_settings.demo_auth_configured)
+        self.assertFalse(missing_settings.credential_login_enabled)
+        with self.assertRaises(DemoAuthError) as ctx:
+            issue_demo_token(missing_settings)
+        self.assertEqual(ctx.exception.status_code, 503)
+
+        short_settings = Settings(demo_auth_signing_key="short-key")
+        self.assertFalse(short_settings.demo_auth_configured)
+        with self.assertRaises(DemoAuthError) as ctx2:
+            verify_demo_token("abc.def", short_settings)
+        self.assertEqual(ctx2.exception.status_code, 503)
+
+        valid_settings = Settings(
+            demo_auth_signing_key="stable-signing-secret-with-more-than-32-characters",
+            demo_account_email="judge@parallax.example",
+            demo_account_password_hash=self._make_scrypt_hash("JudgePass!2026"),
+        )
+        self.assertTrue(verify_demo_credentials("JUDGE@parallax.example", "JudgePass!2026", valid_settings))
+        self.assertFalse(verify_demo_credentials("judge@parallax.example", "WrongPass", valid_settings))
+
+    def test_stdlib_server_auth_end_to_end_and_normal_route_isolation(self):
+        import os
+        from app.stdlib_server import ParallaxHTTPHandler
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ParallaxHTTPHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def http_call(method: str, path: str, body=None, headers=None):
+            data = None if body is None else json.dumps(body).encode("utf-8")
+            req_headers = dict(headers or {})
+            if body is not None:
+                req_headers.setdefault("Content-Type", "application/json")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=data,
+                headers=req_headers,
+                method=method,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return resp.status, dict(resp.headers.items()), (json.loads(raw) if raw else {})
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8")
+                return exc.code, dict(exc.headers.items()), (json.loads(raw) if raw else {})
+
+        try:
+            # 1. Fail closed (503) when signing key & credentials are not configured
+            with patch.dict(
+                os.environ,
+                {
+                    "DEMO_AUTH_SIGNING_KEY": "",
+                    "DEMO_ACCOUNT_EMAIL": "",
+                    "DEMO_ACCOUNT_PASSWORD": "",
+                    "DEMO_ACCOUNT_PASSWORD_HASH": "",
+                    "ALLOW_PUBLIC_DEMO_SESSION": "false",
+                },
+                clear=False,
+            ):
+                st_status, _, body_status = http_call("GET", "/api/v1/auth/status")
+                self.assertEqual(st_status, 200)
+                self.assertFalse(body_status["demo_auth_configured"])
+                self.assertFalse(body_status["credential_login_enabled"])
+
+                st_login_unconf, _, _ = http_call(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {"email": "judge@parallax.example", "password": "test"},
+                )
+                self.assertEqual(st_login_unconf, 503)
+
+            # 2. Configure signing key + hashed credentials, temporary session disabled by default
+            env_cfg = {
+                "DEMO_AUTH_SIGNING_KEY": "stable-production-signing-key-min-32-chars",
+                "DEMO_ACCOUNT_EMAIL": "judge@parallax.example",
+                "DEMO_ACCOUNT_PASSWORD_HASH": self._make_scrypt_hash("JudgeSecret#2026"),
+                "ALLOW_PUBLIC_DEMO_SESSION": "false",
+                "DEMO_SESSION_TTL_SECONDS": "3600",
+                "DEMO_AUTH_RATE_LIMIT_MAX": "3",
+                "DEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS": "60",
+                "CORS_ORIGINS": "*,http://localhost:3000",
+            }
+            with patch.dict(os.environ, env_cfg, clear=False):
+                # Disabled temporary session returns 403
+                st_temp_off, _, _ = http_call("POST", "/api/v1/auth/demo-session", {})
+                self.assertEqual(st_temp_off, 403)
+
+                # Non-wildcard CORS enforced on auth routes even when CORS_ORIGINS includes "*"
+                st_opt, opt_headers, _ = http_call(
+                    "OPTIONS",
+                    "/api/v1/auth/login",
+                    headers={"Origin": "https://untrusted.example"},
+                )
+                self.assertEqual(st_opt, 204)
+                self.assertNotEqual(opt_headers.get("Access-Control-Allow-Origin"), "*")
+
+                # Wrong password -> 401 (consumes 1 rate-limit attempt)
+                st_bad, _, _ = http_call(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {"email": "judge@parallax.example", "password": "wrong"},
+                )
+                self.assertEqual(st_bad, 401)
+
+                # Valid pre-created demo login -> 200 (attempt 2)
+                st_ok, ok_headers, login_body = http_call(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {"email": "judge@parallax.example", "password": "JudgeSecret#2026"},
+                )
+                self.assertEqual(st_ok, 200)
+                self.assertEqual(ok_headers.get("Cache-Control"), "no-store")
+                token = login_body["access_token"]
+                self.assertEqual(login_body["session"]["role"], "demo_judge")
+                self.assertFalse(login_body["session"]["is_admin"])
+                self.assertEqual(login_body["session"]["auth_mode"], "credentialed")
+
+                auth_hdr = {"Authorization": f"Bearer {token}"}
+
+                # Protected endpoints succeed with valid Bearer token
+                st_sess, _, sess_body = http_call("GET", "/api/v1/auth/session", headers=auth_hdr)
+                self.assertEqual(st_sess, 200)
+                self.assertTrue(sess_body["authenticated"])
+
+                st_ws, _, ws_body = http_call("GET", "/api/v1/auth/demo-workspace", headers=auth_hdr)
+                self.assertEqual(st_ws, 200)
+                self.assertEqual(ws_body["analysis"]["id"], "demo-acct-northstar")
+                self.assertEqual(ws_body["ai_provider"], "predefined-demo-fixture")
+
+                # Privilege escalation to admin-check denied with 403
+                st_adm, _, _ = http_call("GET", "/api/v1/auth/admin-check", headers=auth_hdr)
+                self.assertEqual(st_adm, 403)
+
+                # Rate limit triggers after 3rd login attempt -> 429 with Retry-After
+                http_call(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {"email": "judge@parallax.example", "password": "wrong-2"},
+                )
+                st_429, hdr_429, _ = http_call(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {"email": "judge@parallax.example", "password": "JudgeSecret#2026"},
+                )
+                self.assertEqual(st_429, 429)
+                self.assertGreaterEqual(int(hdr_429.get("Retry-After", "0")), 1)
+
+                # Logout revokes active session immediately (even with empty body)
+                st_out, _, out_body = http_call("POST", "/api/v1/auth/logout", headers=auth_hdr)
+                self.assertEqual(st_out, 200)
+                self.assertEqual(out_body["status"], "logged_out")
+
+                # Post-logout reuse fails closed (401) everywhere
+                st_after_sess, _, _ = http_call("GET", "/api/v1/auth/session", headers=auth_hdr)
+                self.assertEqual(st_after_sess, 401)
+                st_after_ws, _, _ = http_call("GET", "/api/v1/auth/demo-workspace", headers=auth_hdr)
+                self.assertEqual(st_after_ws, 401)
+                st_revoked_analyze, _, _ = http_call(
+                    "POST",
+                    "/api/v1/analyze",
+                    {"raw_request": "Build a modern 5-page mobile-friendly website quickly."},
+                    headers=auth_hdr,
+                )
+                self.assertEqual(st_revoked_analyze, 401)
+
+                # Normal unauthenticated user workflow remains completely intact
+                st_anon_analyze, _, anon_body = http_call(
+                    "POST",
+                    "/api/v1/analyze",
+                    {"raw_request": "Build a modern 5-page mobile-friendly website quickly."},
+                )
+                self.assertEqual(st_anon_analyze, 200)
+                self.assertEqual(len(anon_body["analysis"]["requirements"]), 15)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_dotenv_empty_shadowing_and_app_url_cors_normalization(self):
+        import hashlib
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.core.demo_auth import _verify_password_hash
+        import app.config as cfg_mod
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "backend" / "app").mkdir(parents=True)
+            fake_cfg_file = root / "backend" / "app" / "config.py"
+            fake_cfg_file.write_text("# test marker", encoding="utf-8")
+            (root / ".env").write_text(
+                'DEMO_AUTH_SIGNING_KEY="loaded-from-dotenv-over-empty-env-var-32plus"\n'
+                'DEMO_ACCOUNT_EMAIL=judge@dotenv.example\n',
+                encoding="utf-8",
+            )
+            with patch.object(cfg_mod, "__file__", str(fake_cfg_file)), patch.dict(
+                os.environ,
+                {
+                    "DEMO_AUTH_SIGNING_KEY": "",
+                    "DEMO_ACCOUNT_EMAIL": "",
+                    "APP_URL": "https://ais-dev-example.run.app/",
+                    "CORS_ORIGINS": "",
+                },
+                clear=False,
+            ):
+                settings = cfg_mod.get_settings()
+                self.assertEqual(
+                    settings.demo_auth_signing_key,
+                    "loaded-from-dotenv-over-empty-env-var-32plus",
+                )
+                self.assertEqual(settings.demo_account_email, "judge@dotenv.example")
+                self.assertIn("https://ais-dev-example.run.app", settings.cors_origins)
+
+        salt = b"0123456789abcdef"
+        dk = hashlib.scrypt(b"JudgePass#2026", salt=salt, n=16384, r=8, p=1, dklen=32)
+        six_part = f"scrypt$16384$8$1${salt.hex()}${dk.hex()}"
+        self.assertTrue(_verify_password_hash("JudgePass#2026", six_part))
+        self.assertFalse(_verify_password_hash("WrongPass", six_part))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,5 +1,12 @@
 import { RequirementItem, ScopeAnalysis } from '../types/parallax';
 import { ScopeChangeRequest } from './scopeChangeRequests';
+import {
+  isBrowserLocalStorage,
+  isDemoAnalysisId,
+  isDemoAuthSessionActive,
+  resolveDefaultStorage,
+  resolveSafeStorageForWrite,
+} from './storageIsolation';
 
 export type InScopeStatus = 'Included' | 'Completed';
 
@@ -51,12 +58,8 @@ type StoredRegisterMap = Record<string, ProjectScopeRegister>;
 
 const EMPTY_REGISTER: ProjectScopeRegister = { inScope: [], outOfScope: [] };
 
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+function getDefaultStorage(analysisId?: string): Storage | null {
+  return resolveDefaultStorage(analysisId);
 }
 
 function readAllRegisters(storage: Storage | null): StoredRegisterMap {
@@ -142,12 +145,16 @@ function sanitizeOutOfScopeItem(raw: unknown, fallbackAnalysisId: string): OutOf
 
 export function loadScopeRegister(
   analysisId: string,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): ProjectScopeRegister {
   if (!analysisId || analysisId === 'interactive-demo-sample') {
     return { inScope: [], outOfScope: [] };
   }
-  const all = readAllRegisters(storage);
+  const safeStorage =
+    (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId)) && isBrowserLocalStorage(storage)
+      ? resolveSafeStorageForWrite(analysisId, storage)
+      : storage;
+  const all = readAllRegisters(safeStorage);
   const entry = all[analysisId];
   if (!entry || typeof entry !== 'object') {
     return { inScope: [], outOfScope: [] };
@@ -171,15 +178,17 @@ export function loadScopeRegister(
 export function saveScopeRegister(
   analysisId: string,
   register: ProjectScopeRegister,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): void {
-  if (!analysisId || analysisId === 'interactive-demo-sample' || !storage) {
+  if (!analysisId || analysisId === 'interactive-demo-sample') {
     return;
   }
+  const targetStorage = resolveSafeStorageForWrite(analysisId, storage);
+  if (!targetStorage) return;
   try {
-    const all = readAllRegisters(storage);
+    const all = readAllRegisters(targetStorage);
     all[analysisId] = register;
-    storage.setItem(SCOPE_REGISTER_STORAGE_KEY, JSON.stringify(all));
+    targetStorage.setItem(SCOPE_REGISTER_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Ignore quota or restricted browser storage errors cleanly
   }

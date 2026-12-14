@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_analysis_service
+from app.api.dependencies import get_analysis_service, require_optional_permission
 from app.domain.models import DeliverableItem
 from app.schemas.request import BriefRequest
 from app.schemas.response import BriefResponse
@@ -19,7 +21,9 @@ router = APIRouter(prefix="/api/v1", tags=["Brief"])
 def build_project_brief(
     payload: BriefRequest,
     service: AnalysisService = Depends(get_analysis_service),
+    _auth_claims: Optional[Dict[str, Any]] = Depends(require_optional_permission("demo:brief")),
 ) -> dict:
+    del _auth_claims
     try:
         session = hydrate_session_from_payload(payload.session, service)
     except Exception as exc:  # noqa: BLE001

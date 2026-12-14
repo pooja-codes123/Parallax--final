@@ -1,3 +1,11 @@
+import {
+  isBrowserLocalStorage,
+  isDemoAnalysisId,
+  isDemoAuthSessionActive,
+  resolveDefaultStorage,
+  resolveSafeStorageForWrite,
+} from './storageIsolation';
+
 export type ScopeChangeStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface ScopeChangeRequest {
@@ -27,12 +35,8 @@ function isValidStatus(value: unknown): value is ScopeChangeStatus {
   return value === 'Pending' || value === 'Approved' || value === 'Rejected';
 }
 
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+function getDefaultStorage(analysisId?: string): Storage | null {
+  return resolveDefaultStorage(analysisId);
 }
 
 function readAllStoredChanges(storage: Storage | null): StoredChangeMap {
@@ -79,12 +83,16 @@ function sanitizeChangeItem(raw: unknown, fallbackAnalysisId: string): ScopeChan
 
 export function loadScopeChangeRequests(
   analysisId: string,
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): ScopeChangeRequest[] {
   if (!analysisId || analysisId === 'interactive-demo-sample') {
     return [];
   }
-  const all = readAllStoredChanges(storage);
+  const safeStorage =
+    (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId)) && isBrowserLocalStorage(storage)
+      ? resolveSafeStorageForWrite(analysisId, storage)
+      : storage;
+  const all = readAllStoredChanges(safeStorage);
   const list = all[analysisId];
   if (!Array.isArray(list)) return [];
 
@@ -96,15 +104,17 @@ export function loadScopeChangeRequests(
 export function saveScopeChangeRequests(
   analysisId: string,
   items: ScopeChangeRequest[],
-  storage: Storage | null = getDefaultStorage()
+  storage: Storage | null = getDefaultStorage(analysisId)
 ): void {
-  if (!analysisId || analysisId === 'interactive-demo-sample' || !storage) {
+  if (!analysisId || analysisId === 'interactive-demo-sample') {
     return;
   }
+  const targetStorage = resolveSafeStorageForWrite(analysisId, storage);
+  if (!targetStorage) return;
   try {
-    const all = readAllStoredChanges(storage);
+    const all = readAllStoredChanges(targetStorage);
     all[analysisId] = items;
-    storage.setItem(SCOPE_CHANGE_STORAGE_KEY, JSON.stringify(all));
+    targetStorage.setItem(SCOPE_CHANGE_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Ignore storage quota or private browsing errors cleanly
   }
