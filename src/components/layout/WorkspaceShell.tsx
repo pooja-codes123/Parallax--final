@@ -6,8 +6,6 @@ import {
   FileText,
   Gauge,
   LayoutDashboard,
-  Lock,
-  LogOut,
   Menu,
   MessageSquarePlus,
   MessageSquareReply,
@@ -16,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { ReactNode, useState } from 'react';
-import { DemoSessionInfo, HealthResponse, PageId, ScopeAnalysis } from '../../types/parallax';
+import { HealthResponse, PageId, ScopeAnalysis } from '../../types/parallax';
 
 interface WorkspaceShellProps {
   currentPage: PageId;
@@ -29,9 +27,6 @@ interface WorkspaceShellProps {
   onRetryHealth?: () => void;
   demoModeActive?: boolean;
   onStartDemo?: () => void;
-  demoSession?: DemoSessionInfo | null;
-  onOpenDemoLogin?: () => void;
-  onLogoutDemo?: () => void;
   demoGuide?: ReactNode;
   children: ReactNode;
 }
@@ -61,9 +56,6 @@ export function WorkspaceShell({
   onRetryHealth,
   demoModeActive,
   onStartDemo,
-  demoSession,
-  onOpenDemoLogin,
-  onLogoutDemo,
   demoGuide,
   children,
 }: WorkspaceShellProps) {
@@ -166,36 +158,8 @@ export function WorkspaceShell({
         </nav>
       </div>
 
-      {/* Demo Session + Mode Clarity Footer */}
-      <div className="border-t border-[#E5E2D9] p-4 bg-[#F7F5EF]/60 space-y-2.5">
-        {demoSession && (
-          <div className="rounded-lg border border-[#B9D1C2] bg-[#DCE8DF]/60 p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-[#365445]">
-                {demoSession.auth_mode === 'credentialed'
-                  ? 'Pre-Created Demo Account'
-                  : 'Temporary Demo Session'}
-              </span>
-              <span className="font-mono text-[10px] text-[#365445]">{demoSession.role}</span>
-            </div>
-            <p className="truncate text-[11px] text-[#365445]/90" title={demoSession.email}>
-              {demoSession.email}
-            </p>
-            <p className="text-[10px] leading-snug text-[#365445]/80">
-              Restricted judge scope · Ephemeral session memory (real browser workspace isolated).
-            </p>
-            {onLogoutDemo && (
-              <button
-                type="button"
-                onClick={onLogoutDemo}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#557665]/30 bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#343B38] hover:bg-[#F7F5EF] transition-colors"
-              >
-                <LogOut className="h-3 w-3 text-[#557665]" aria-hidden="true" />
-                <span>Sign Out Demo</span>
-              </button>
-            )}
-          </div>
-        )}
+      {/* Mode Clarity Footer */}
+      <div className="border-t border-[#E5E2D9] p-4 bg-[#F7F5EF]/60 space-y-2">
         <p className="text-xs font-medium text-[#343B38]">
           {health.mode === 'api'
             ? health.aiConfigured
@@ -288,32 +252,6 @@ export function WorkspaceShell({
 
             {/* Header Actions */}
             <div className="flex items-center gap-2.5 shrink-0">
-              {demoSession ? (
-                onLogoutDemo && (
-                  <button
-                    type="button"
-                    onClick={onLogoutDemo}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#B9D1C2] bg-[#DCE8DF]/60 px-3 py-2 text-xs font-medium text-[#365445] hover:bg-[#DCE8DF] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-                    title={`Signed in as ${demoSession.email} (${demoSession.role})`}
-                  >
-                    <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Demo Judge · Sign Out</span>
-                    <span className="sm:hidden">Sign Out</span>
-                  </button>
-                )
-              ) : (
-                onOpenDemoLogin && (
-                  <button
-                    type="button"
-                    onClick={onOpenDemoLogin}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E2D9] bg-white px-3 py-2 text-xs font-medium text-[#343B38] hover:bg-[#E8EEE8] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-                  >
-                    <Lock className="h-3.5 w-3.5 text-[#557665] shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Demo Account</span>
-                    <span className="sm:hidden">Sign In</span>
-                  </button>
-                )
-              )}
               {!demoModeActive && onStartDemo && (
                 <button
                   type="button"

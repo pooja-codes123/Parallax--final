@@ -1,11 +1,4 @@
 import { ScopeAnalysis, RequirementItem, ClarificationQuestion, ProjectBrief } from '../types/parallax';
-import {
-  demoSandboxStorage,
-  isBrowserLocalStorage,
-  isDemoAnalysisId,
-  isDemoAuthSessionActive,
-  resolveDefaultStorage,
-} from './storageIsolation';
 
 export const WORKSPACE_ANALYSES_STORAGE_KEY = 'parallax_workspace_analyses_v1';
 export const ACTIVE_ANALYSIS_STORAGE_KEY = 'parallax_active_analysis_id_v1';
@@ -14,7 +7,11 @@ export const LEGACY_BRIEF_PROGRESS_STORAGE_KEY = 'parallax_brief_progress_v1';
 const DEMO_SAMPLE_ID = 'interactive-demo-sample';
 
 function getDefaultStorage(): Storage | null {
-  return resolveDefaultStorage();
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
 }
 
 function isValidRequirement(raw: unknown): raw is RequirementItem {
@@ -141,31 +138,19 @@ export function loadWorkspaceAnalyses(
   seedAnalyses: ScopeAnalysis[],
   storage: Storage | null = getDefaultStorage()
 ): ScopeAnalysis[] {
-  const effectiveStorage =
-    isDemoAuthSessionActive() && isBrowserLocalStorage(storage)
-      ? demoSandboxStorage
-      : storage;
-  const readingRealLocalStorage = isBrowserLocalStorage(effectiveStorage);
-
-  const legacyBriefs = readingRealLocalStorage || !isDemoAuthSessionActive()
-    ? loadLegacyBriefProgress(effectiveStorage)
-    : {};
+  const legacyBriefs = loadLegacyBriefProgress(storage);
   let storedList: ScopeAnalysis[] = [];
 
-  if (effectiveStorage) {
+  if (storage) {
     try {
-      const raw = effectiveStorage.getItem(WORKSPACE_ANALYSES_STORAGE_KEY);
+      const raw = storage.getItem(WORKSPACE_ANALYSES_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed)) {
           const seen = new Set<string>();
           for (const entry of parsed) {
             const validated = validateStoredAnalysis(entry);
-            if (
-              validated &&
-              !seen.has(validated.id) &&
-              !(readingRealLocalStorage && isDemoAnalysisId(validated.id))
-            ) {
+            if (validated && !seen.has(validated.id)) {
               seen.add(validated.id);
               storedList.push(validated);
             }
@@ -209,29 +194,15 @@ export function saveWorkspaceAnalyses(
   storage: Storage | null = getDefaultStorage()
 ): boolean {
   if (!storage) return false;
-  const writingRealLocalStorage = isBrowserLocalStorage(storage);
-  if (writingRealLocalStorage && isDemoAuthSessionActive()) {
-    return false;
-  }
 
   const deduped: ScopeAnalysis[] = [];
   const seen = new Set<string>();
   for (const item of analyses) {
-    if (
-      !item ||
-      !item.id ||
-      item.id === DEMO_SAMPLE_ID ||
-      seen.has(item.id) ||
-      (writingRealLocalStorage && isDemoAnalysisId(item.id))
-    ) {
+    if (!item || !item.id || item.id === DEMO_SAMPLE_ID || seen.has(item.id)) {
       continue;
     }
     seen.add(item.id);
     deduped.push(item);
-  }
-
-  if (writingRealLocalStorage && deduped.length === 0 && analyses.length > 0) {
-    return false;
   }
 
   try {
@@ -259,15 +230,10 @@ export function loadActiveAnalysisId(
   storage: Storage | null = getDefaultStorage()
 ): string {
   const fallbackId = analyses[0]?.id || '';
-  const effectiveStorage =
-    isDemoAuthSessionActive() && isBrowserLocalStorage(storage)
-      ? demoSandboxStorage
-      : storage;
-  if (!effectiveStorage) return fallbackId;
+  if (!storage) return fallbackId;
   try {
-    const raw = effectiveStorage.getItem(ACTIVE_ANALYSIS_STORAGE_KEY);
+    const raw = storage.getItem(ACTIVE_ANALYSIS_STORAGE_KEY);
     if (!raw || raw === DEMO_SAMPLE_ID) return fallbackId;
-    if (isBrowserLocalStorage(effectiveStorage) && isDemoAnalysisId(raw)) return fallbackId;
     return analyses.some((a) => a.id === raw) ? raw : fallbackId;
   } catch {
     return fallbackId;
@@ -279,9 +245,6 @@ export function saveActiveAnalysisId(
   storage: Storage | null = getDefaultStorage()
 ): void {
   if (!storage || !analysisId || analysisId === DEMO_SAMPLE_ID) return;
-  if (isBrowserLocalStorage(storage) && (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId))) {
-    return;
-  }
   try {
     storage.setItem(ACTIVE_ANALYSIS_STORAGE_KEY, analysisId);
   } catch {

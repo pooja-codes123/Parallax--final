@@ -20,18 +20,6 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.config import Settings, get_settings
-from app.core.demo_auth import (
-    DemoAuthError,
-    authenticate_demo_request,
-    build_auth_status_payload,
-    build_predefined_demo_workspace,
-    get_auth_rate_limiter,
-    issue_demo_token,
-    resolve_client_ip,
-    revoke_demo_token,
-    validate_optional_bearer_header,
-    verify_demo_credentials,
-)
 from app.domain.models import DeliverableItem, RequirementStatus
 from app.services.analysis_service import AnalysisService
 from app.services.brief_service import generate_project_brief
@@ -142,44 +130,24 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
         # Never log request bodies or raw client text
         return
 
-    def _is_auth_route(self) -> bool:
-        path = self.path.split("?", 1)[0]
-        return path.startswith("/api/v1/auth/")
-
-    def _send_cors_headers(self, is_auth_route: bool = False) -> None:
+    def _send_cors_headers(self) -> None:
         settings = get_settings()
         origin = self.headers.get("Origin", "").strip().rstrip("/")
-        explicit_origins = [item for item in settings.cors_origins if item != "*"]
-        if is_auth_route:
-            if origin and origin in explicit_origins:
-                self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Vary", "Origin")
-        elif "*" in settings.cors_origins:
+        if "*" in settings.cors_origins:
             self.send_header("Access-Control-Allow-Origin", "*")
         elif origin and origin in settings.cors_origins:
             self.send_header("Access-Control-Allow-Origin", origin)
-        elif explicit_origins:
-            self.send_header("Access-Control-Allow-Origin", explicit_origins[0])
+        elif settings.cors_origins:
+            self.send_header("Access-Control-Allow-Origin", settings.cors_origins[0])
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-    def _send_json(
-        self,
-        status_code: int,
-        payload: Any,
-        extra_headers: Dict[str, str] | None = None,
-    ) -> None:
-        is_auth_route = self._is_auth_route()
+    def _send_json(self, status_code: int, payload: Any) -> None:
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        if is_auth_route:
-            self.send_header("Cache-Control", "no-store")
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
-        self._send_cors_headers(is_auth_route=is_auth_route)
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -188,7 +156,7 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
         self.send_response(status_code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self._send_cors_headers(is_auth_route=False)
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -241,44 +209,10 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON body must be an object.")
         return parsed
 
-    def _drain_optional_body(self) -> None:
-        try:
-            content_len = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self.close_connection = True
-            return
-        if content_len <= 0:
-            return
-        if content_len <= 16384:
-            self.rfile.read(content_len)
-        else:
-            self.close_connection = True
-
-    def _enforce_auth_rate_limit(self, settings: Settings, bucket_prefix: str) -> bool:
-        remote_addr = self.client_address[0] if self.client_address else None
-        forwarded_for = self.headers.get("X-Forwarded-For")
-        client_ip = resolve_client_ip(remote_addr, forwarded_for, settings)
-        allowed, retry_after = get_auth_rate_limiter().check_and_consume(
-            key=f"{bucket_prefix}:{client_ip}",
-            limit=settings.demo_auth_rate_limit_max,
-            window_seconds=settings.demo_auth_rate_limit_window_seconds,
-        )
-        if not allowed:
-            self._send_json(
-                429,
-                {"detail": "Too many demo authentication attempts. Please retry later."},
-                extra_headers={"Retry-After": str(retry_after)},
-            )
-            return False
-        return True
-
     def do_OPTIONS(self) -> None:
-        is_auth_route = self._is_auth_route()
         self.send_response(204)
         self.send_header("Content-Length", "0")
-        if is_auth_route:
-            self.send_header("Cache-Control", "no-store")
-        self._send_cors_headers(is_auth_route=is_auth_route)
+        self._send_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
@@ -305,64 +239,6 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path == "/api/v1/auth/status":
-            self._send_json(200, build_auth_status_payload(settings))
-            return
-
-        if path == "/api/v1/auth/session":
-            try:
-                claims = authenticate_demo_request(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:read",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
-            self._send_json(
-                200,
-                {
-                    "authenticated": True,
-                    "session": {
-                        "sub": claims["sub"],
-                        "email": claims["email"],
-                        "role": claims["role"],
-                        "is_admin": False,
-                        "permissions": list(claims["permissions"]),
-                        "auth_mode": claims["auth_mode"],
-                        "iat": claims["iat"],
-                        "exp": claims["exp"],
-                    },
-                },
-            )
-            return
-
-        if path == "/api/v1/auth/demo-workspace":
-            try:
-                authenticate_demo_request(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:read",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
-            self._send_json(200, build_predefined_demo_workspace())
-            return
-
-        if path == "/api/v1/auth/admin-check":
-            try:
-                authenticate_demo_request(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="admin:access",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
-            self._send_json(200, {"admin": True})
-            return
-
         if path == "/openapi.json":
             self._send_json(
                 200,
@@ -377,13 +253,6 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
                         "/api/v1/analyze": {"post": {"summary": "Analyze Client Request"}},
                         "/api/v1/resolve": {"post": {"summary": "Resolve Client Reply"}},
                         "/api/v1/brief": {"post": {"summary": "Generate Project Brief"}},
-                        "/api/v1/auth/status": {"get": {"summary": "Demo Auth Configuration Status"}},
-                        "/api/v1/auth/login": {"post": {"summary": "Sign In To Pre-Created Demo Account"}},
-                        "/api/v1/auth/demo-session": {"post": {"summary": "Start Optional Temporary Demo Session"}},
-                        "/api/v1/auth/session": {"get": {"summary": "Validate Active Demo Session"}},
-                        "/api/v1/auth/logout": {"post": {"summary": "Revoke Active Demo Session"}},
-                        "/api/v1/auth/demo-workspace": {"get": {"summary": "Load Predefined Demo Workspace"}},
-                        "/api/v1/auth/admin-check": {"get": {"summary": "Verify Demo Judge Privilege Restriction"}},
                     },
                 },
             )
@@ -396,8 +265,6 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
                 "<body><h1>PARALLAX Scope Intelligence API</h1>"
                 "<ul><li>GET /health</li><li>POST /api/v1/analyze</li>"
                 "<li>POST /api/v1/resolve</li><li>POST /api/v1/brief</li>"
-                "<li>GET /api/v1/auth/status</li><li>POST /api/v1/auth/login</li>"
-                "<li>GET /api/v1/auth/session</li><li>POST /api/v1/auth/logout</li>"
                 "<li>GET /openapi.json</li></ul></body></html>",
             )
             return
@@ -408,100 +275,15 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         settings = get_settings()
 
-        if path == "/api/v1/auth/demo-session":
-            self._drain_optional_body()
-            if not settings.demo_auth_configured:
-                self._send_json(
-                    503,
-                    {"detail": "Demo authentication signing key is missing or below 32 characters."},
-                )
-                return
-            if not settings.allow_public_demo_session:
-                self._send_json(
-                    403,
-                    {"detail": "Public temporary demo session is disabled on this server."},
-                )
-                return
-            if not self._enforce_auth_rate_limit(settings, "demo-session"):
-                return
-            try:
-                self._send_json(200, issue_demo_token(settings, auth_mode="temporary_session"))
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-            return
-
-        if path == "/api/v1/auth/logout":
-            self._drain_optional_body()
-            try:
-                claims = authenticate_demo_request(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:read",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
-            revoke_demo_token(str(claims["jti"]), int(claims["exp"]))
-            self._send_json(200, {"status": "logged_out"})
-            return
-
         try:
             body = self._read_json_body()
         except (json.JSONDecodeError, ValueError) as exc:
             self._send_json(422, {"detail": str(exc)})
             return
 
-        if path == "/api/v1/auth/login":
-            if not settings.credential_login_enabled:
-                self._send_json(
-                    503,
-                    {
-                        "detail": "Pre-created demo account login is unavailable because server auth configuration is incomplete."
-                    },
-                )
-                return
-            if not self._enforce_auth_rate_limit(settings, "login"):
-                return
-            raw_email = body.get("email")
-            raw_password = body.get("password")
-            if (
-                not isinstance(raw_email, str)
-                or not raw_email.strip()
-                or not isinstance(raw_password, str)
-                or not raw_password
-            ):
-                self._send_json(422, {"detail": "Fields 'email' and 'password' are required."})
-                return
-            try:
-                valid = verify_demo_credentials(raw_email, raw_password, settings)
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
-            if not valid:
-                self._send_json(
-                    401,
-                    {"detail": "Invalid demo account credentials."},
-                    extra_headers={"WWW-Authenticate": "Bearer"},
-                )
-                return
-            try:
-                self._send_json(200, issue_demo_token(settings, auth_mode="credentialed"))
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-            return
-
         service = _get_cached_service(settings)
 
         if path == "/api/v1/analyze":
-            try:
-                validate_optional_bearer_header(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:analyze",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
             try:
                 raw_request, title, client_name = _validate_analyze_payload(body, settings)
                 session = service.analyze_request(
@@ -517,15 +299,6 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/resolve":
-            try:
-                validate_optional_bearer_header(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:resolve",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
             try:
                 (
                     session_data,
@@ -600,15 +373,6 @@ class ParallaxHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/brief":
-            try:
-                validate_optional_bearer_header(
-                    authorization_header=self.headers.get("Authorization"),
-                    settings=settings,
-                    required_permission="demo:brief",
-                )
-            except DemoAuthError as exc:
-                self._send_json(exc.status_code, {"detail": exc.detail}, extra_headers=exc.headers)
-                return
             try:
                 session_data = body.get("session") or body.get("analysis")
                 if not isinstance(session_data, dict):

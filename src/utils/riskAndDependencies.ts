@@ -1,12 +1,5 @@
 import { ScopeAnalysis } from '../types/parallax';
 import { OutOfScopeItem } from './scopeRegister';
-import {
-  isBrowserLocalStorage,
-  isDemoAnalysisId,
-  isDemoAuthSessionActive,
-  resolveDefaultStorage,
-  resolveSafeStorageForWrite,
-} from './storageIsolation';
 
 export type RiskPriority = 'Low' | 'Medium' | 'High';
 export type RiskStatus = 'Open' | 'Monitoring' | 'Resolved';
@@ -86,8 +79,12 @@ export const RISK_DEPENDENCY_STORAGE_KEY = 'parallax_risks_dependencies_v1';
 
 type StoredMap = Record<string, ProjectRiskDependencyState>;
 
-function getDefaultStorage(analysisId?: string): Storage | null {
-  return resolveDefaultStorage(analysisId);
+function getDefaultStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
 }
 
 function readAllStored(storage: Storage | null): StoredMap {
@@ -193,16 +190,12 @@ function sanitizeDependency(raw: unknown, fallbackAnalysisId: string): ProjectDe
 
 export function loadRisksAndDependencies(
   analysisId: string,
-  storage: Storage | null = getDefaultStorage(analysisId)
+  storage: Storage | null = getDefaultStorage()
 ): ProjectRiskDependencyState {
   if (!analysisId || analysisId === 'interactive-demo-sample') {
     return { risks: [], dependencies: [] };
   }
-  const safeStorage =
-    (isDemoAuthSessionActive() || isDemoAnalysisId(analysisId)) && isBrowserLocalStorage(storage)
-      ? resolveSafeStorageForWrite(analysisId, storage)
-      : storage;
-  const all = readAllStored(safeStorage);
+  const all = readAllStored(storage);
   const entry = all[analysisId];
   if (!entry || typeof entry !== 'object') {
     return { risks: [], dependencies: [] };
@@ -226,17 +219,15 @@ export function loadRisksAndDependencies(
 export function saveRisksAndDependencies(
   analysisId: string,
   state: ProjectRiskDependencyState,
-  storage: Storage | null = getDefaultStorage(analysisId)
+  storage: Storage | null = getDefaultStorage()
 ): void {
-  if (!analysisId || analysisId === 'interactive-demo-sample') {
+  if (!analysisId || analysisId === 'interactive-demo-sample' || !storage) {
     return;
   }
-  const targetStorage = resolveSafeStorageForWrite(analysisId, storage);
-  if (!targetStorage) return;
   try {
-    const all = readAllStored(targetStorage);
+    const all = readAllStored(storage);
     all[analysisId] = state;
-    targetStorage.setItem(RISK_DEPENDENCY_STORAGE_KEY, JSON.stringify(all));
+    storage.setItem(RISK_DEPENDENCY_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Ignore storage quota or restricted browser storage errors cleanly
   }

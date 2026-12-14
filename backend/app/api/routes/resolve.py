@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_analysis_service, require_optional_permission
+from app.api.dependencies import get_analysis_service
 from app.domain.models import RequirementStatus
 from app.schemas.request import ResolveRequest
 from app.schemas.response import ResolveResponse
@@ -30,9 +28,7 @@ router = APIRouter(prefix="/api/v1", tags=["Resolution"])
 def resolve_client_reply(
     payload: ResolveRequest,
     service: AnalysisService = Depends(get_analysis_service),
-    _auth_claims: Optional[Dict[str, Any]] = Depends(require_optional_permission("demo:resolve")),
 ) -> dict:
-    del _auth_claims
     try:
         session = hydrate_session_from_payload(payload.session or {}, service)
         prior_slot = next((s for s in session.slots if s.slot_id == payload.slot_id), None)

@@ -10,14 +10,11 @@ import {
 } from 'lucide-react';
 import { WorkflowIllustration } from '../components/landing/WorkflowIllustration';
 import { LandingNavbar } from '../components/layout/LandingNavbar';
-import { DemoSessionInfo, PageId } from '../types/parallax';
+import { PageId } from '../types/parallax';
 
 interface LandingPageProps {
   onNavigate: (page: PageId) => void;
   onTryCanonicalExample: () => void;
-  demoSession?: DemoSessionInfo | null;
-  onOpenDemoLogin?: () => void;
-  onLogoutDemo?: () => void;
 }
 
 const HOW_IT_WORKS_STEPS = [
@@ -75,21 +72,10 @@ const CORE_FEATURES = [
   },
 ];
 
-export function LandingPage({
-  onNavigate,
-  onTryCanonicalExample,
-  demoSession,
-  onOpenDemoLogin,
-  onLogoutDemo,
-}: LandingPageProps) {
+export function LandingPage({ onNavigate, onTryCanonicalExample }: LandingPageProps) {
   return (
     <div className="min-h-screen bg-[#F7F5EF] text-[#343B38]">
-      <LandingNavbar
-        onNavigate={onNavigate}
-        demoSession={demoSession}
-        onOpenDemoLogin={onOpenDemoLogin}
-        onLogoutDemo={onLogoutDemo}
-      />
+      <LandingNavbar onNavigate={onNavigate} />
 
       {/* Hero Section */}
       <section className="relative overflow-hidden">

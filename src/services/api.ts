@@ -5,9 +5,6 @@ import {
   BackendSummaryCounts,
   BriefRequestPayload,
   BriefResponse,
-  DemoAuthStatus,
-  DemoAuthTokenResponse,
-  DemoSessionInfo,
   HealthResponse,
   ProjectBrief,
   ReplyEvaluationDetails,
@@ -23,38 +20,6 @@ import {
 } from './demoAnalyzer';
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-
-let activeDemoBearerToken: string | null = null;
-const demoSessionExpiredListeners = new Set<() => void>();
-
-export function setActiveDemoBearerToken(token: string | null): void {
-  activeDemoBearerToken = token && token.trim() ? token.trim() : null;
-}
-
-export function getActiveDemoBearerToken(): string | null {
-  return activeDemoBearerToken;
-}
-
-export function onDemoSessionExpired(listener: () => void): () => void {
-  demoSessionExpiredListeners.add(listener);
-  return () => {
-    demoSessionExpiredListeners.delete(listener);
-  };
-}
-
-function buildRequestHeaders(
-  extra: Record<string, string> = {},
-  tokenOverride?: string
-): Record<string, string> {
-  const token = tokenOverride ?? activeDemoBearerToken;
-  if (token) {
-    return {
-      ...extra,
-      Authorization: `Bearer ${token}`,
-    };
-  }
-  return extra;
-}
 
 function hydrateAnalyzePayload(data: RawAnalyzePayload): AnalyzeResponse {
   if (!data?.analysis) {
@@ -307,23 +272,6 @@ async function executeJsonFetch<T>(url: string, init: RequestInit, timeoutMs: nu
   }
 
   if (!response.ok) {
-    if (response.status === 401 && activeDemoBearerToken) {
-      const hadAuthHeader =
-        init.headers &&
-        typeof init.headers === 'object' &&
-        !Array.isArray(init.headers) &&
-        'Authorization' in (init.headers as Record<string, unknown>);
-      if (hadAuthHeader) {
-        activeDemoBearerToken = null;
-        for (const listener of demoSessionExpiredListeners) {
-          try {
-            listener();
-          } catch {
-            // Ignore UI listener cleanup errors
-          }
-        }
-      }
-    }
     await parseErrorOrThrowUnavailable(response);
   }
 
@@ -382,7 +330,7 @@ export async function analyzeRequest(payload: AnalyzeRequestPayload): Promise<An
     `${API_BASE}/api/v1/analyze`,
     {
       method: 'POST',
-      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         raw_request: payload.rawRequest,
         title: payload.title,
@@ -432,7 +380,7 @@ export async function resolveRequirement(
     `${API_BASE}/api/v1/resolve`,
     {
       method: 'POST',
-      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         analysis_id: payload.analysisId,
         slot_id: payload.requirementId,
@@ -669,7 +617,7 @@ export async function generateBrief(payload: BriefRequestPayload): Promise<Brief
     `${API_BASE}/api/v1/brief`,
     {
       method: 'POST',
-      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         session: buildSyncedSessionPayload(payload.analysis),
         edited_overview: payload.editedOverview,
@@ -709,106 +657,4 @@ export async function generateBriefLocalDemo(
     source: 'demo-local',
     brief,
   };
-}
-
-/**
- * GET /api/v1/auth/status
- * Queries whether server-side Demo Account login or optional temporary demo session is enabled.
- */
-export async function fetchDemoAuthStatus(): Promise<DemoAuthStatus> {
-  return executeJsonFetch<DemoAuthStatus>(
-    `${API_BASE}/api/v1/auth/status`,
-    { method: 'GET' },
-    5000
-  );
-}
-
-/**
- * POST /api/v1/auth/login
- * Primary access method: authenticates against server-side Pre-Created Demo Account credentials.
- */
-export async function loginDemoAccount(
-  email: string,
-  password: string
-): Promise<DemoAuthTokenResponse> {
-  return executeJsonFetch<DemoAuthTokenResponse>(
-    `${API_BASE}/api/v1/auth/login`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email.trim(), password }),
-    },
-    8000
-  );
-}
-
-/**
- * POST /api/v1/auth/demo-session
- * Optional, disabled-by-default temporary credential-less demo session.
- */
-export async function startTemporaryDemoSession(): Promise<DemoAuthTokenResponse> {
-  return executeJsonFetch<DemoAuthTokenResponse>(
-    `${API_BASE}/api/v1/auth/demo-session`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    },
-    8000
-  );
-}
-
-/**
- * GET /api/v1/auth/session
- * Validates the currently held in-memory demo Bearer token.
- */
-export async function fetchCurrentDemoSession(
-  tokenOverride?: string
-): Promise<{ authenticated: boolean; session: DemoSessionInfo }> {
-  return executeJsonFetch<{ authenticated: boolean; session: DemoSessionInfo }>(
-    `${API_BASE}/api/v1/auth/session`,
-    {
-      method: 'GET',
-      headers: buildRequestHeaders({}, tokenOverride),
-    },
-    5000
-  );
-}
-
-/**
- * POST /api/v1/auth/logout
- * Revokes the active demo Bearer token on the server.
- */
-export async function logoutDemoAccount(tokenOverride?: string): Promise<void> {
-  const token = tokenOverride ?? activeDemoBearerToken;
-  if (!token) return;
-  try {
-    await executeJsonFetch<{ status: string }>(
-      `${API_BASE}/api/v1/auth/logout`,
-      {
-        method: 'POST',
-        headers: buildRequestHeaders({ 'Content-Type': 'application/json' }, token),
-        body: JSON.stringify({}),
-      },
-      5000
-    );
-  } catch {
-    // Token may already be expired or server restarting; caller always clears local state
-  }
-}
-
-/**
- * GET /api/v1/auth/demo-workspace
- * Loads the predefined zero-AI demo workspace fixture for the authenticated Demo Account.
- */
-export async function fetchDemoWorkspaceSeed(tokenOverride?: string): Promise<AnalyzeResponse> {
-  const data = await executeJsonFetch<RawAnalyzePayload>(
-    `${API_BASE}/api/v1/auth/demo-workspace`,
-    {
-      method: 'GET',
-      headers: buildRequestHeaders({}, tokenOverride),
-    },
-    8000
-  );
-  return hydrateAnalyzePayload(data);
 }

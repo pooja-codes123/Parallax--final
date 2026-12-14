@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { DemoLoginModal } from './components/auth/DemoLoginModal';
 import { InteractiveDemoGuide } from './components/demo/InteractiveDemoGuide';
 import { WorkspaceShell } from './components/layout/WorkspaceShell';
 import { INITIAL_DEMO_ANALYSES, INITIAL_DEMO_ACTIVITIES } from './data/demoData';
@@ -30,13 +29,7 @@ const ReplyResolutionPage = lazy(() =>
 const ProjectBriefPage = lazy(() =>
   import('./pages/ProjectBriefPage').then((m) => ({ default: m.ProjectBriefPage }))
 );
-import {
-  checkHealth,
-  fetchDemoWorkspaceSeed,
-  logoutDemoAccount,
-  onDemoSessionExpired,
-  setActiveDemoBearerToken,
-} from './services/api';
+import { checkHealth } from './services/api';
 import {
   buildBriefFromAnalysis,
   buildScopeValidationReportDemo,
@@ -49,15 +42,8 @@ import {
   saveWorkspaceAnalyses,
 } from './utils/analysisStorage';
 import {
-  clearDemoSandboxStorage,
-  isDemoAuthSessionActive,
-  setDemoAuthSessionActive,
-} from './utils/storageIsolation';
-import {
   ActivityEntry,
   ClarificationStatus,
-  DemoAuthTokenResponse,
-  DemoSessionInfo,
   HealthResponse,
   PageId,
   ProjectBrief,
@@ -89,89 +75,6 @@ export default function App() {
   const [demoAnalysis, setDemoAnalysis] = useState<ScopeAnalysis | null>(null);
   const [preDemoPage, setPreDemoPage] = useState<PageId>('dashboard');
 
-  // Pre-Created Demo Account session state (strictly ephemeral JS memory; never written to localStorage)
-  const [demoSession, setDemoSession] = useState<DemoSessionInfo | null>(null);
-  const [demoAnalyses, setDemoAnalyses] = useState<ScopeAnalysis[]>([]);
-  const [demoActiveAnalysisId, setDemoActiveAnalysisId] = useState<string>('');
-  const [demoActivities, setDemoActivities] = useState<ActivityEntry[]>([]);
-  const [demoLoginModalOpen, setDemoLoginModalOpen] = useState<boolean>(false);
-  const [demoExpiredMessage, setDemoExpiredMessage] = useState<string | null>(null);
-
-  const isAuthenticatedDemo = Boolean(demoSession);
-
-  const clearClientDemoSessionState = useCallback((expiredReason?: string) => {
-    setActiveDemoBearerToken(null);
-    setDemoAuthSessionActive(false);
-    clearDemoSandboxStorage();
-    setDemoSession(null);
-    setDemoAnalyses([]);
-    setDemoActiveAnalysisId('');
-    setDemoActivities([]);
-    if (expiredReason) {
-      setDemoExpiredMessage(expiredReason);
-      setDemoLoginModalOpen(true);
-    }
-  }, []);
-
-  const handleLogoutDemo = useCallback(async () => {
-    await logoutDemoAccount();
-    clearClientDemoSessionState();
-  }, [clearClientDemoSessionState]);
-
-  const handleDemoAuthenticated = useCallback(async (auth: DemoAuthTokenResponse) => {
-    setActiveDemoBearerToken(auth.access_token);
-    setDemoAuthSessionActive(true);
-    const seed = await fetchDemoWorkspaceSeed(auth.access_token);
-    setDemoModeActive(false);
-    setDemoCompleted(false);
-    setDemoAnalysis(null);
-    setDemoSession(auth.session);
-    setDemoAnalyses([seed.analysis]);
-    setDemoActiveAnalysisId(seed.analysis.id);
-    setDemoActivities([
-      {
-        id: `demo-act-${Date.now()}`,
-        analysisId: seed.analysis.id,
-        analysisTitle: seed.analysis.title,
-        action:
-          auth.session.auth_mode === 'credentialed'
-            ? 'Signed in to Pre-Created Demo Account'
-            : 'Started Temporary Demo Session',
-        detail:
-          'Loaded isolated predefined demo workspace (0 AI calls, ephemeral memory sandbox).',
-        timestamp: new Date().toISOString(),
-      },
-    ]);
-    setDemoExpiredMessage(null);
-    setDemoLoginModalOpen(false);
-    setFocusedRequirementId(null);
-    setFocusedQuestionId(null);
-    setCurrentPage('dashboard');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = onDemoSessionExpired(() => {
-      clearClientDemoSessionState(
-        'Your demo session expired or was revoked. Sign in again to continue.'
-      );
-    });
-    return unsubscribe;
-  }, [clearClientDemoSessionState]);
-
-  useEffect(() => {
-    if (!demoSession) return;
-    const msRemaining = demoSession.exp * 1000 - Date.now();
-    if (msRemaining <= 0) {
-      clearClientDemoSessionState('Your demo session expired. Please sign in again.');
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      clearClientDemoSessionState('Your demo session expired. Please sign in again.');
-    }, msRemaining);
-    return () => window.clearTimeout(timer);
-  }, [demoSession, clearClientDemoSessionState]);
-
   const refreshHealth = useCallback(async () => {
     setIsCheckingHealth(true);
     try {
@@ -188,32 +91,20 @@ export default function App() {
   }, [refreshHealth]);
 
   useEffect(() => {
-    if (!isAuthenticatedDemo && !isDemoAuthSessionActive()) {
-      saveWorkspaceAnalyses(analyses);
-    }
-  }, [analyses, isAuthenticatedDemo]);
+    saveWorkspaceAnalyses(analyses);
+  }, [analyses]);
 
   useEffect(() => {
-    if (!demoModeActive && !isAuthenticatedDemo && !isDemoAuthSessionActive() && activeAnalysisId) {
+    if (!demoModeActive && activeAnalysisId) {
       saveActiveAnalysisId(activeAnalysisId);
     }
-  }, [activeAnalysisId, demoModeActive, isAuthenticatedDemo]);
+  }, [activeAnalysisId, demoModeActive]);
 
   const activeAnalysis =
     analyses.find((a) => a.id === activeAnalysisId) || analyses[0];
 
-  const visibleAnalyses =
-    isAuthenticatedDemo && demoAnalyses.length > 0 ? demoAnalyses : analyses;
-
-  const visibleActiveAnalysis =
-    isAuthenticatedDemo && demoAnalyses.length > 0
-      ? demoAnalyses.find((a) => a.id === demoActiveAnalysisId) || demoAnalyses[0]
-      : activeAnalysis;
-
   const effectiveAnalysis =
-    demoModeActive && demoAnalysis ? demoAnalysis : visibleActiveAnalysis;
-
-  const visibleActivities = isAuthenticatedDemo ? demoActivities : activities;
+    demoModeActive && demoAnalysis ? demoAnalysis : activeAnalysis;
 
   const logActivity = (analysisId: string, analysisTitle: string, action: string, detail: string) => {
     if (demoModeActive) return;
@@ -225,10 +116,6 @@ export default function App() {
       detail,
       timestamp: new Date().toISOString(),
     };
-    if (isAuthenticatedDemo) {
-      setDemoActivities((prev) => [entry, ...prev]);
-      return;
-    }
     setActivities((prev) => [entry, ...prev]);
   };
 
@@ -245,11 +132,7 @@ export default function App() {
   };
 
   const handleSelectAndOpen = (id: string, targetPage: PageId) => {
-    if (isAuthenticatedDemo) {
-      setDemoActiveAnalysisId(id);
-    } else {
-      setActiveAnalysisId(id);
-    }
+    setActiveAnalysisId(id);
     navigate(targetPage);
   };
 
@@ -317,23 +200,6 @@ export default function App() {
           : 'Analyzed via API (Gemini AI)'
         : 'Analyzed in Offline Demo Mode';
 
-    if (isAuthenticatedDemo) {
-      const scopedAnalysis: ScopeAnalysis = {
-        ...newAnalysis,
-        id: newAnalysis.id.startsWith('demo-acct-') ? newAnalysis.id : `demo-acct-${newAnalysis.id}`,
-      };
-      setDemoAnalyses((prev) => [scopedAnalysis, ...prev]);
-      setDemoActiveAnalysisId(scopedAnalysis.id);
-      logActivity(
-        scopedAnalysis.id,
-        scopedAnalysis.title,
-        actionLabel,
-        `${confirmed} Confirmed, ${unclear} Unclear, ${missing} Missing items extracted (isolated demo session).`
-      );
-      navigate('results');
-      return;
-    }
-
     setAnalyses((prev) => [newAnalysis, ...prev]);
     setActiveAnalysisId(newAnalysis.id);
     logActivity(
@@ -348,12 +214,6 @@ export default function App() {
   const updateActiveAnalysis = (updater: (prev: ScopeAnalysis) => ScopeAnalysis) => {
     if (demoModeActive) {
       setDemoAnalysis((prev) => (prev ? updater(prev) : prev));
-      return;
-    }
-    if (isAuthenticatedDemo) {
-      setDemoAnalyses((prevList) =>
-        prevList.map((item) => (item.id === visibleActiveAnalysis.id ? updater(item) : item))
-      );
       return;
     }
     setAnalyses((prevList) =>
@@ -713,75 +573,55 @@ export default function App() {
     );
   };
 
-  const openDemoLoginModal = () => {
-    setDemoExpiredMessage(null);
-    setDemoLoginModalOpen(true);
-  };
-
-  return (
-    <>
-      {currentPage === 'landing' ? (
-        <LandingPage
-          onNavigate={navigate}
-          onTryCanonicalExample={handleTryCanonicalExample}
-          demoSession={demoSession}
-          onOpenDemoLogin={openDemoLoginModal}
-          onLogoutDemo={handleLogoutDemo}
-        />
-      ) : (
-        <WorkspaceShell
-          currentPage={currentPage}
-          onNavigate={navigate}
-          analyses={visibleAnalyses}
-          activeAnalysis={effectiveAnalysis}
-          onSelectAnalysis={(id) => {
-            if (isAuthenticatedDemo) {
-              setDemoActiveAnalysisId(id);
-            } else {
-              setActiveAnalysisId(id);
-            }
-            setFocusedRequirementId(null);
-          }}
-          health={health}
-          isCheckingHealth={isCheckingHealth}
-          onRetryHealth={refreshHealth}
-          demoModeActive={demoModeActive}
-          onStartDemo={handleStartInteractiveDemo}
-          demoSession={demoSession}
-          onOpenDemoLogin={openDemoLoginModal}
-          onLogoutDemo={handleLogoutDemo}
-          demoGuide={
-            demoModeActive ? (
-              <InteractiveDemoGuide
-                stepIndex={demoStepIndex}
-                completed={demoCompleted}
-                currentPage={currentPage}
-                onPrev={handleDemoPrev}
-                onNext={handleDemoNext}
-                onJumpToStep={handleJumpToDemoStep}
-                onSkip={() => handleExitDemo()}
-                onFinishExitToNewAnalysis={() => handleExitDemo('new-analysis')}
-                onFinishExitToWorkspace={() => handleExitDemo()}
-              />
-            ) : undefined
-          }
-        >
-          <Suspense
-            fallback={
-              <div className="rounded-xl border border-[#E5E2D9] bg-white p-8 text-center text-sm text-[#777A73]">
-                Loading workspace view...
-              </div>
-            }
-          >
-            {currentPage === 'dashboard' && (
-              <DashboardPage
-                analyses={visibleAnalyses}
-                activeAnalysisId={visibleActiveAnalysis.id}
-                activities={visibleActivities}
-                onSelectAndOpen={handleSelectAndOpen}
-                onNavigate={navigate}
-              />
-            )}
+  return currentPage === 'landing' ? (
+    <LandingPage onNavigate={navigate} onTryCanonicalExample={handleTryCanonicalExample} />
+  ) : (
+    <WorkspaceShell
+      currentPage={currentPage}
+      onNavigate={navigate}
+      analyses={analyses}
+      activeAnalysis={effectiveAnalysis}
+      onSelectAnalysis={(id) => {
+        setActiveAnalysisId(id);
+        setFocusedRequirementId(null);
+      }}
+      health={health}
+      isCheckingHealth={isCheckingHealth}
+      onRetryHealth={refreshHealth}
+      demoModeActive={demoModeActive}
+      onStartDemo={handleStartInteractiveDemo}
+      demoGuide={
+        demoModeActive ? (
+          <InteractiveDemoGuide
+            stepIndex={demoStepIndex}
+            completed={demoCompleted}
+            currentPage={currentPage}
+            onPrev={handleDemoPrev}
+            onNext={handleDemoNext}
+            onJumpToStep={handleJumpToDemoStep}
+            onSkip={() => handleExitDemo()}
+            onFinishExitToNewAnalysis={() => handleExitDemo('new-analysis')}
+            onFinishExitToWorkspace={() => handleExitDemo()}
+          />
+        ) : undefined
+      }
+    >
+      <Suspense
+        fallback={
+          <div className="rounded-xl border border-[#E5E2D9] bg-white p-8 text-center text-sm text-[#777A73]">
+            Loading workspace view...
+          </div>
+        }
+      >
+        {currentPage === 'dashboard' && (
+          <DashboardPage
+            analyses={analyses}
+            activeAnalysisId={activeAnalysis.id}
+            activities={activities}
+            onSelectAndOpen={handleSelectAndOpen}
+            onNavigate={navigate}
+          />
+        )}
 
             {currentPage === 'new-analysis' && (
               <NewAnalysisPage
@@ -833,19 +673,7 @@ export default function App() {
                 onNavigate={navigate}
               />
             )}
-          </Suspense>
-        </WorkspaceShell>
-      )}
-
-      <DemoLoginModal
-        open={demoLoginModalOpen}
-        expiredMessage={demoExpiredMessage}
-        onClose={() => {
-          setDemoLoginModalOpen(false);
-          setDemoExpiredMessage(null);
-        }}
-        onAuthenticated={handleDemoAuthenticated}
-      />
-    </>
+      </Suspense>
+    </WorkspaceShell>
   );
 }
