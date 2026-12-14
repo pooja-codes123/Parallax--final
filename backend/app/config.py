@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List
 
-
 def _load_dotenv_if_present() -> None:
     """Load key=value pairs from backend/.env or project-root .env without overriding os.environ."""
     repo_root = Path(__file__).resolve().parents[2]
@@ -35,19 +34,17 @@ def _load_dotenv_if_present() -> None:
             if not os.environ.get(key, "").strip():
                 os.environ[key] = val
 
-
 def _parse_csv(raw: str, default: List[str]) -> List[str]:
     if not raw.strip():
         return default
     return [item.strip() for item in raw.split(",") if item.strip()]
-
 
 @dataclass(frozen=True)
 class Settings:
     api_version: str = field(default_factory=lambda: os.getenv("API_VERSION", "1.0.0"))
     environment: str = field(default_factory=lambda: os.getenv("ENVIRONMENT", "development"))
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
-    gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip())
+    gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip())
     ai_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("AI_TIMEOUT_SECONDS", "25.0"))
     )
@@ -78,7 +75,6 @@ class Settings:
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key)
-
 
 def get_settings() -> Settings:
     _load_dotenv_if_present()
