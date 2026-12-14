@@ -33,7 +33,6 @@ from app.services.ai_provider import (
     AIUnavailableError,
 )
 
-
 def _align_exact_verbatim_offsets(
     source_text: str, quote: str, hinted_start: int, hinted_end: int
 ) -> tuple[int, int]:
@@ -62,7 +61,6 @@ def _align_exact_verbatim_offsets(
 
     return hinted_start, hinted_end
 
-
 def _strip_json_fences(raw_text: str) -> str:
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
@@ -73,7 +71,6 @@ def _strip_json_fences(raw_text: str) -> str:
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
     return cleaned
-
 
 class GeminiProvider(AIProvider):
     """Backend-only Gemini AI provider with two independent entailment passes."""
@@ -104,6 +101,7 @@ class GeminiProvider(AIProvider):
             with self._sdk_lock:
                 if self._sdk_client is None:
                     self._sdk_http_opts = types.HttpOptions(
+                        api_version="v1beta",
                         timeout=int(self._settings.ai_timeout_seconds * 1000),
                         headers={"User-Agent": "aistudio-build"},
                     )
