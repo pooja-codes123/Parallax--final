@@ -36,10 +36,6 @@ from app.services.ai_provider import (
 def _align_exact_verbatim_offsets(
     source_text: str, quote: str, hinted_start: int, hinted_end: int
 ) -> tuple[int, int]:
-    """Resolve exact character offsets only when quote appears verbatim in source_text.
-
-    Never modifies quote or accepts paraphrased text; fixes LLM off-by-one indexing.
-    """
     if (
         0 <= hinted_start < hinted_end <= len(source_text)
         and source_text[hinted_start:hinted_end] == quote
@@ -72,9 +68,13 @@ def _strip_json_fences(raw_text: str) -> str:
         cleaned = "\n".join(lines).strip()
     return cleaned
 
-class GeminiProvider(AIProvider):
-    """Backend-only Gemini AI provider with two independent entailment passes."""
+def _effective_model(model: str) -> str:
+    # gemini-2.5-flash shutdown on 1 Dec 2026, auto-migrate to its replacement
+    if model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+        return "gemini-3.5-flash-lite"
+    return model
 
+class GeminiProvider(AIProvider):
     def __init__(self, settings: Settings, rng: Optional[random.Random] = None) -> None:
         self._settings = settings
         self._rng = rng or random.Random()
@@ -84,7 +84,7 @@ class GeminiProvider(AIProvider):
 
     @property
     def name(self) -> str:
-        return f"gemini:{self._settings.gemini_model}"
+        return f"gemini:{_effective_model(self._settings.gemini_model)}"
 
     def is_configured(self) -> bool:
         return self._settings.gemini_configured
@@ -92,18 +92,19 @@ class GeminiProvider(AIProvider):
     def _call_gemini_json(self, system_instruction: str, user_prompt: str) -> Dict[str, Any]:
         if not self.is_configured():
             raise AIUnavailableError("GEMINI_API_KEY is not configured on the backend.")
-        # Force REST (v1beta) - SDK forces v1 and gives 404 for gemini-2.5-flash
+        # Force REST (v1beta) - SDK forces v1 and gives 404
         return self._call_gemini_rest(system_instruction, user_prompt)
 
     def _call_gemini_rest(self, system_instruction: str, user_prompt: str) -> Dict[str, Any]:
         import time
 
+        model = _effective_model(self._settings.gemini_model)
         endpoint = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self._settings.gemini_model}:generateContent"
+            f"{model}:generateContent"
         )
         gen_config: Dict[str, Any] = {"responseMimeType": "application/json"}
-        if self._settings.gemini_model.startswith("gemini-4"):
+        if model.startswith("gemini-4"):
             gen_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
 
         body = json.dumps(
@@ -199,7 +200,6 @@ class GeminiProvider(AIProvider):
         validator,
         schema_error_msg: str,
     ) -> Dict[str, Any]:
-        """Call Gemini and allow exactly one schema/JSON retry on invalid output."""
         last_err: Exception | None = None
         for attempt in range(2):
             sys_inst = (
@@ -229,7 +229,6 @@ class GeminiProvider(AIProvider):
         source_label: str,
         pass1_items: List[Dict[str, Any]],
     ) -> Dict[str, tuple[bool, CandidateVerdict]]:
-        """Second independent judging pass verifying strict entailment with shuffled candidate order."""
         shuffled_items = [dict(item) for item in pass1_items]
         if len(shuffled_items) > 1:
             self._rng.shuffle(shuffled_items)
@@ -312,7 +311,6 @@ class GeminiProvider(AIProvider):
         )
         raw_slots = pass1_data["slots"]
 
-        # Prepare candidate list with collision-free pass2_id for independent shuffled Pass 2 judging
         pass2_inputs: List[Dict[str, Any]] = []
         pass2_id_by_slot_cand: Dict[tuple[str, int, str], str] = {}
         any_pass1_entailed = False
@@ -337,8 +335,6 @@ class GeminiProvider(AIProvider):
                         }
                     )
 
-        # Pass 2 is only needed if at least one candidate was entailed in Pass 1;
-        # unentailed Pass 1 candidates can never survive two-pass entailment.
         pass2_map = (
             self._run_independent_pass2(raw_request, "original_request", pass2_inputs)
             if pass2_inputs and any_pass1_entailed
@@ -551,7 +547,6 @@ class GeminiProvider(AIProvider):
         existing_spans: List[EvidenceSpan],
         asked_questions: Optional[List[str]] = None,
     ) -> AIReplyEvaluationOutput:
-        """Evaluate client_reply specifically against clarification_question with two-pass judging."""
         pass1_system = (
             "Evaluate whether client_reply answers the specific clarification_question for the target "
             "website decision slot, whether it adds verbatim evidence spans, whether it is complete or "
